@@ -3,6 +3,7 @@ use super::bar::{limit, utc};
 use super::welcome::mark;
 use crate::state::*;
 use crate::ui::*;
+use crate::ui::Role;
 use smooth_core::config::*;
 use smooth_core::date::minutes;
 use smooth_core::i18n::{plural, tr};
@@ -241,6 +242,15 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Bar => {
             l.section(tr("Position"));
+            l.choose(
+                tr("Place"),
+                "",
+                &[
+                    (tr("Top of the desktop").to_string(), st.place == Place::Top, Act::Place(Place::Top)),
+                    (tr("Taskbar").to_string(), st.place == Place::Taskbar, Act::Place(Place::Taskbar)),
+                    (tr("Both").to_string(), st.place == Place::Both, Act::Place(Place::Both)),
+                ],
+            );
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
             if cfg.bar.all_screens {
@@ -395,6 +405,8 @@ fn rows(l: &mut List, p: Page) {
             l.choose("Claude", sub, &ways.into_iter().map(|(n, c)| (n.to_string(), now == c, Act::Claude(c))).collect::<Vec<_>>());
             l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
             l.toggle("Antigravity", tr("Reads your limits from Antigravity"), cfg.ai.antigravity, |c| c.ai.antigravity ^= true);
+            l.toggle("Muse", tr("Reads your limits from Muse"), cfg.ai.muse, |c| c.ai.muse ^= true);
+            l.toggle("Grok", tr("Reads your limits from Grok"), cfg.ai.grok, |c| c.ai.grok ^= true);
             l.toggle(tr("Ask the programs themselves"), tr("Runs Codex, Claude and Antigravity in the background every few minutes"), cfg.ai.live, |c| c.ai.live ^= true);
             for (i, s) in cfg.ai.sources.iter().enumerate() {
                 let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
@@ -411,7 +423,7 @@ fn rows(l: &mut List, p: Page) {
             if !st.accounts.is_empty() {
                 l.section(tr("Accounts"));
                 for (p, seat) in st.accounts.iter().zip(seats(&cfg.ai, &st.accounts)) {
-                    let used = p.main(cfg.ai.number, utc(st)).map_or(String::new(), |w| limit(&cfg.ai, w.used));
+                    let used = p.main(cfg.ai.number_for(&p.id), utc(st)).map_or(String::new(), |w| limit(&cfg.ai, w.used));
                     let sub = if p.maker == p.name { used } else { format!("{}, {used}", p.maker) };
                     let to = |s: Seat| -> Change {
                         let id = p.id.clone();
@@ -420,6 +432,27 @@ fn rows(l: &mut List, p: Page) {
                         })
                     };
                     l.pick(&p.name, &sub, &[(tr("On the bar"), Seat::Bar), (tr("In the panel"), Seat::Panel), (tr("Hidden"), Seat::Hidden)].map(|(n, s)| (n, seat == s, to(s))));
+                    let cur = cfg.ai.numbers.get(&p.id).copied();
+                    let set_num = |n: Option<Number>| -> Change {
+                        let id = p.id.clone();
+                        Rc::new(move |c: &mut Config| match n {
+                            Some(n) => {
+                                c.ai.numbers.insert(id.clone(), n);
+                            }
+                            None => {
+                                c.ai.numbers.remove(&id);
+                            }
+                        })
+                    };
+                    l.pick(
+                        tr("Which limit"),
+                        "",
+                        &[
+                            (tr("Auto"), cur.is_none(), set_num(None)),
+                            (tr("5 hours"), cur == Some(Number::Session), set_num(Some(Number::Session))),
+                            (tr("Weekly"), cur == Some(Number::Week), set_num(Some(Number::Week))),
+                        ],
+                    );
                 }
             }
             l.section(tr("On the bar"));

@@ -124,7 +124,7 @@ pub fn text_cursor(on: bool) {
 }
 
 fn call_message() -> u32 {
-    unsafe { RegisterWindowMessageW(w!("SmoothReimaginedShellCall")) }
+    unsafe { RegisterWindowMessageW(w!("SmoothRemasterShellCall")) }
 }
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -283,8 +283,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     }
 }
 
-pub const CLASS: PCWSTR = w!("SmoothReimaginedShell");
-const HOST: PCWSTR = w!("SmoothReimaginedShellHost");
+pub const CLASS: PCWSTR = w!("SmoothRemasterShell");
+const HOST: PCWSTR = w!("SmoothRemasterShellHost");
 
 pub fn register() -> Result<()> {
     unsafe {
@@ -301,8 +301,11 @@ pub fn register() -> Result<()> {
 }
 
 /// Instances with different data are different programs.
+fn home_of(role: smooth_core::config::Role) -> HSTRING {
+    smooth_platform::util::role_dir(role).as_os_str().into()
+}
 fn home() -> HSTRING {
-    smooth_platform::util::data_dir().as_os_str().into()
+    home_of(smooth_platform::util::role())
 }
 /// The window that hears about the system. Never shown.
 pub fn host() -> Result<isize> {
@@ -490,18 +493,25 @@ pub fn cancel_ime(h: isize) {
 }
 
 /// Whether an instance is running and has come far enough to be spoken to.
-pub fn there() -> bool {
-    unsafe { FindWindowW(HOST, &home()).is_ok() }
+pub fn there_role(role: smooth_core::config::Role) -> bool {
+    unsafe { FindWindowW(HOST, &home_of(role)).is_ok() }
 }
-/// Send a request to the instance that is already running.
-pub fn call(c: Call) -> Option<u32> {
+pub fn there() -> bool {
+    there_role(smooth_platform::util::role())
+}
+/// Send a request to the instance for `role` that is already running.
+pub fn call_role(role: smooth_core::config::Role, c: Call) -> Option<u32> {
     unsafe {
-        let h = FindWindowW(HOST, &home()).ok()?;
+        let h = FindWindowW(HOST, &home_of(role)).ok()?;
         let _ = AllowSetForegroundWindow(ASFW_ANY);
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
         PostMessageW(Some(h), call_message(), WPARAM(c as usize), LPARAM(0)).ok().map(|_| pid)
     }
+}
+/// Send a request to the instance that is already running.
+pub fn call(c: Call) -> Option<u32> {
+    call_role(smooth_platform::util::role(), c)
 }
 
 #[cfg(test)]

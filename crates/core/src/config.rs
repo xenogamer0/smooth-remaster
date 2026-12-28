@@ -17,6 +17,55 @@ macro_rules! choice {
 
 choice!(Edge { Bottom, Top });
 choice!(
+    /// Where Smooth runs.
+    Place { Top, Taskbar, Both }
+);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Role {
+    #[default]
+    Top,
+    Taskbar,
+}
+impl Role {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Role::Top => "top",
+            Role::Taskbar => "taskbar",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "top" => Some(Role::Top),
+            "taskbar" => Some(Role::Taskbar),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(default)]
+struct PlaceFile {
+    place: Place,
+}
+impl Default for PlaceFile {
+    fn default() -> Self {
+        Self { place: Place::Top }
+    }
+}
+impl Place {
+    pub fn parse(text: &str) -> Place {
+        toml::from_str::<PlaceFile>(text).map_or(Place::Top, |f| f.place)
+    }
+    pub fn load(path: &Path) -> Place {
+        crate::store::read(path).map_or(Place::Top, |t| Self::parse(&t))
+    }
+    pub fn save(self, path: &Path) -> std::io::Result<()> {
+        let text = toml::to_string_pretty(&PlaceFile { place: self }).map_err(std::io::Error::other)?;
+        crate::store::write_atomic(path, text.as_bytes())
+    }
+}
+choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
     AppsOn { Everywhere, MainAndOwn, Own }
@@ -299,11 +348,15 @@ pub struct Ai {
     pub claude: bool,
     pub codex: bool,
     pub antigravity: bool,
-    /// Ask Codex, Claude and Antigravity directly for their limits.
+    pub muse: bool,
+    pub grok: bool,
+    /// Ask Codex, Claude, Antigravity, Muse and Grok directly for their limits.
     pub live: bool,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
     pub number: Number,
+    /// By account. Missing means use `number`.
+    pub numbers: BTreeMap<String, Number>,
     pub count: Count,
     pub detail: Detail,
     pub warn: bool,
@@ -407,9 +460,12 @@ impl Default for Ai {
             claude: true,
             codex: true,
             antigravity: true,
+            muse: true,
+            grok: true,
             live: true,
             sources: vec![],
             number: Number::Fullest,
+            numbers: BTreeMap::new(),
             count: Count::Left,
             detail: Detail::Rings,
             warn: true,
@@ -418,6 +474,10 @@ impl Default for Ai {
     }
 }
 impl Ai {
+    /// Which limit stands for this account.
+    pub fn number_for(&self, id: &str) -> Number {
+        self.numbers.get(id).copied().unwrap_or(self.number)
+    }
     /// What to show for a limit of which this share, 0–1, is used.
     pub fn shown(&self, used: f32) -> f32 {
         match self.count {
@@ -485,8 +545,31 @@ impl Config {
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
+    pub fn taskbar() -> Config {
+        let mut c = Config::default();
+        c.general.replace_taskbar = true;
+        c.general.win_key = true;
+        c.general.alt_tab = true;
+        c.general.media_keys = true;
+        c.general.clips_key = true;
+        c.bar.edge = Edge::Bottom;
+        c.bar.desktop = false;
+        c.bar.reserve_space = true;
+        c.bar.floating_panels = false;
+        c.bar.order = vec![Island::Pill, Island::Apps, Island::Status];
+        c.home.notifications = true;
+        c
+    }
     pub fn load(path: &Path) -> Config {
-        let Some(t) = crate::store::read(path) else { return Config::default() };
+        Self::load_for(path, Role::Top)
+    }
+    pub fn load_for(path: &Path, role: Role) -> Config {
+        let Some(t) = crate::store::read(path) else {
+            return match role {
+                Role::Top => Config::default(),
+                Role::Taskbar => Config::taskbar(),
+            };
+        };
         if t.parse::<toml::Table>().is_err() {
             // A slip made by hand would otherwise be lost for good with the next change.
             let _ = std::fs::copy(path, path.with_extension("broken.toml"));
@@ -566,6 +649,13 @@ mod tests {
         assert_eq!((ai("").shown(0.25), ai("[ai]\ncount = \"used\"\n").shown(0.25)), (0.75, 0.25));
     }
     #[test]
+    fn per_account_number_falls_back_to_general() {
+        let ai = Config::parse("[ai]\nnumber = \"session\"\n[ai.numbers]\ncodex = \"week\"\nmuse = \"fullest\"\n").ai;
+        assert_eq!(ai.number_for("codex"), Number::Week);
+        assert_eq!(ai.number_for("muse"), Number::Fullest);
+        assert_eq!(ai.number_for("claude"), Number::Session);
+    }
+    #[test]
     fn a_broken_file_is_kept() {
         let p = std::env::temp_dir().join(format!("smooth-{}.toml", std::process::id()));
         std::fs::write(&p, "[look\ntint = 0.5").unwrap();
@@ -579,5 +669,22 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn place_parses_and_falls_back_to_top() {
+        assert_eq!(Place::parse("place = \"top\""), Place::Top);
+        assert_eq!(Place::parse("place = \"taskbar\""), Place::Taskbar);
+        assert_eq!(Place::parse("place = \"both\""), Place::Both);
+        assert_eq!(Place::parse("place = \"mars\""), Place::Top);
+        assert_eq!(Place::parse("not toml ["), Place::Top);
+        assert_eq!(Place::parse(""), Place::Top);
+    }
+    #[test]
+    fn taskbar_defaults_differ_from_top() {
+        let t = Config::taskbar();
+        assert!(t.general.replace_taskbar && t.general.win_key && t.general.alt_tab && t.general.media_keys && t.general.clips_key);
+        assert_eq!((t.bar.edge, t.bar.desktop, t.bar.reserve_space, t.bar.floating_panels), (Edge::Bottom, false, true, false));
+        assert_eq!(t.bar.order, [Island::Pill, Island::Apps, Island::Status]);
+        assert!(t.home.notifications);
     }
 }

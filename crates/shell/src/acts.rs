@@ -387,6 +387,41 @@ impl App {
                 self.set(|c| c.weather.town = Some(t));
             }
             Act::Set(f) => self.set(|c| f(c)),
+            Act::Place(place) => {
+                use smooth_core::config::{Place, Role};
+                let _ = place.save(&util::root_dir().join("place.toml"));
+                self.st.place = place;
+                let me = util::role();
+                let other = match me {
+                    Role::Top => Role::Taskbar,
+                    Role::Taskbar => Role::Top,
+                };
+                let spawn_role = |r: Role| {
+                    if let Ok(exe) = std::env::current_exe() {
+                        let _ = std::process::Command::new(exe).args(["--role", r.as_str()]).spawn();
+                    }
+                };
+                match place {
+                    Place::Both => {
+                        if !crate::win::there_role(other) {
+                            spawn_role(other);
+                        }
+                    }
+                    Place::Top if me == Role::Top => {
+                        crate::win::call_role(Role::Taskbar, crate::win::Call::Quit);
+                    }
+                    Place::Taskbar if me == Role::Taskbar => {
+                        crate::win::call_role(Role::Top, crate::win::Call::Quit);
+                    }
+                    Place::Top | Place::Taskbar => {
+                        if !crate::win::there_role(other) {
+                            spawn_role(other);
+                        }
+                        self.quit();
+                    }
+                }
+                self.dirty |= topic::VIEW;
+            }
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
                     self.say(tr("That did not work"), &e.message());

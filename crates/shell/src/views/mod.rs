@@ -170,7 +170,14 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, ctx, m),
-        What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(420.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
+        What::Tip(t) => {
+            if t.contains('\n') {
+                let (w, h) = sh.measure(t, 12.5, 400, Some(420.0));
+                (w.ceil() + 22.0, (h.ceil() + 14.0).max(30.0))
+            } else {
+                (sh.measure(t, 12.5, 400, None).0.min(420.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0)
+            }
+        }
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
         What::Welcome(_) => welcome::SIZE,
     }
@@ -212,6 +219,10 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Menu(m) => menu::draw(ui, m),
         What::Tip(t) => {
             let mut a = ui.p.area();
+            if t.contains('\n') {
+                ui.para(t, a.inset(11.0, 7.0), 12.5, ui.c.text);
+                return;
+            }
             if let Some(c) = swatch(t) {
                 a.cut_left(9.0);
                 ui.p.fill(a.cut_left(16.0).center(16.0, 16.0), 5.0, c);

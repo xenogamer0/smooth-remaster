@@ -77,7 +77,10 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         // Without words on it, it says them when pointed at.
         s.tip = match i {
-            Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
+            Island::Ai => {
+                let t = ai_tip(st);
+                (!t.is_empty()).then_some(t)
+            }
             Island::ShowDesktop => Some(s.label.clone()),
             _ => None,
         };
@@ -159,7 +162,37 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
 /// The AI accounts on the bar, each with the limit that stands for it.
 fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth_core::usage::Window)> {
     let seats = smooth_core::usage::seats(&st.cfg.ai, &st.accounts);
-    st.accounts.iter().zip(seats).filter(|x| x.1 == smooth_core::config::Seat::Bar).filter_map(|(p, _)| Some((p, p.main(st.cfg.ai.number, utc(st))?)))
+    st.accounts.iter().zip(seats).filter(|x| x.1 == smooth_core::config::Seat::Bar).filter_map(|(p, _)| Some((p, p.main(st.cfg.ai.number_for(&p.id), utc(st))?)))
+}
+
+fn ai_tip(st: &State) -> String {
+    let now = utc(st);
+    let seats = smooth_core::usage::seats(&st.cfg.ai, &st.accounts);
+    st.accounts
+        .iter()
+        .zip(seats)
+        .filter(|x| x.1 != smooth_core::config::Seat::Hidden)
+        .filter_map(|(p, _)| {
+            let whole: Vec<_> = p.windows.iter().filter(|w| w.label.is_empty()).collect();
+            let list = if whole.is_empty() { p.windows.iter().collect() } else { whole };
+            let parts: Vec<_> = list
+                .into_iter()
+                .map(|w| {
+                    let w = w.current(now);
+                    let pct = limit(&st.cfg.ai, w.used);
+                    let left = w.resets_at - now;
+                    let when = match left {
+                        _ if w.resets_at == 0 => String::new(),
+                        1.. => format!(" ({})", tr("resets in {}").replace("{}", &span(left))),
+                        _ => format!(" ({})", tr("just reset")),
+                    };
+                    format!("{}: {pct}{when}", super::widgets::window_name(&w))
+                })
+                .collect();
+            (!parts.is_empty()).then(|| format!("{}: {}", p.name, parts.join(", ")))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 pub fn percent(v: f32) -> String {

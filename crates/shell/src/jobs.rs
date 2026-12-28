@@ -447,12 +447,15 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
             all.extend(own);
         }
         all = usage::merge(all);
-        // Claude and Codex first, accounts of one service together.
+        // Claude, Codex, Antigravity, Muse, Grok first, accounts of one service together.
         let maker: Vec<String> = all.iter().map(|p| p.maker.clone()).collect();
         all.sort_by_key(|p| match p.id.as_str() {
             "claude" => 0,
             "codex" => 1,
-            _ => 2 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
+            "antigravity" => 2,
+            "muse" => 3,
+            "grok" => 4,
+            _ => 5 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
         });
         // A slow custom source may have kept this worker alive across an account switch.
         if home.as_ref().and_then(|p| age(&p.join("auth.json"))) == codex_since {
@@ -499,9 +502,11 @@ struct LiveState {
     codex: Option<Plan>,
     claude: Option<Plan>,
     antigravity: Option<Plan>,
+    muse: Option<Plan>,
+    grok: Option<Plan>,
 }
 
-static LIVE: Mutex<LiveState> = Mutex::new(LiveState { running: false, last: None, codex: None, claude: None, antigravity: None });
+static LIVE: Mutex<LiveState> = Mutex::new(LiveState { running: false, last: None, codex: None, claude: None, antigravity: None, muse: None, grok: None });
 
 fn live_cached(cfg: &smooth_core::config::Ai) -> Vec<Plan> {
     let s = LIVE.lock().unwrap();
@@ -514,6 +519,12 @@ fn live_cached(cfg: &smooth_core::config::Ai) -> Vec<Plan> {
     }
     if cfg.antigravity {
         v.extend(s.antigravity.clone());
+    }
+    if cfg.muse {
+        v.extend(s.muse.clone());
+    }
+    if cfg.grok {
+        v.extend(s.grok.clone());
     }
     v
 }
@@ -533,14 +544,18 @@ fn maybe_refresh_live(link: &Link, cfg: &smooth_core::config::Ai) {
     }
     let (link, cfg) = (link.clone(), cfg.clone());
     thread("limits-live", move || {
-        let (mut cx, mut cl, mut ag) = (None, None, None);
+        let (mut cx, mut cl, mut ag, mut mu, mut gr) = (None, None, None, None, None);
         std::thread::scope(|s| {
             let h_codex = cfg.codex.then(|| s.spawn(query_codex));
             let h_claude = cfg.claude.then(|| s.spawn(query_claude));
             let h_ag = cfg.antigravity.then(|| s.spawn(query_antigravity));
+            let h_muse = cfg.muse.then(|| s.spawn(query_muse));
+            let h_grok = cfg.grok.then(|| s.spawn(query_grok));
             cx = h_codex.and_then(|h| h.join().ok().flatten());
             cl = h_claude.and_then(|h| h.join().ok().flatten());
             ag = h_ag.and_then(|h| h.join().ok().flatten());
+            mu = h_muse.and_then(|h| h.join().ok().flatten());
+            gr = h_grok.and_then(|h| h.join().ok().flatten());
         });
         {
             let mut s = LIVE.lock().unwrap();
@@ -552,6 +567,12 @@ fn maybe_refresh_live(link: &Link, cfg: &smooth_core::config::Ai) {
             }
             if ag.is_some() {
                 s.antigravity = ag;
+            }
+            if mu.is_some() {
+                s.muse = mu;
+            }
+            if gr.is_some() {
+                s.grok = gr;
             }
             s.last = Some(Instant::now());
             s.running = false;
@@ -649,6 +670,20 @@ fn agy_exe() -> Option<PathBuf> {
     })
 }
 
+fn muse_exe() -> Option<PathBuf> {
+    find_in_path(&["muse.exe", "muse.cmd"]).or_else(|| {
+        let p = PathBuf::from(std::env::var_os("USERPROFILE")?).join(".local").join("bin").join("muse.exe");
+        p.is_file().then_some(p)
+    })
+}
+
+fn grok_exe() -> Option<PathBuf> {
+    find_in_path(&["grok.exe", "grok.cmd"]).or_else(|| {
+        let p = PathBuf::from(std::env::var_os("USERPROFILE")?).join(".grok").join("bin").join("grok.exe");
+        p.is_file().then_some(p)
+    })
+}
+
 fn run_with_timeout(mut cmd: std::process::Command) -> Option<String> {
     use std::io::Read;
     use std::os::windows::process::CommandExt;
@@ -703,7 +738,7 @@ fn query_codex() -> Option<Plan> {
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         let init = format!(
-            r#"{{"id":1,"method":"initialize","params":{{"clientInfo":{{"name":"smooth-reimagined","title":"Smooth Reimagined","version":"{}"}}}}}}"#,
+            r#"{{"id":1,"method":"initialize","params":{{"clientInfo":{{"name":"smooth-remaster","title":"Smooth Remaster","version":"{}"}}}}}}"#,
             env!("CARGO_PKG_VERSION")
         );
         if writeln!(stdin, "{init}").is_err() || stdin.flush().is_err() {
@@ -764,6 +799,22 @@ fn query_antigravity() -> Option<Plan> {
     cmd.args(["usage", "--json"]);
     let out = run_with_timeout(cmd)?;
     usage::antigravity(&out, os::util::now())
+}
+
+fn query_muse() -> Option<Plan> {
+    let exe = muse_exe()?;
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(["usage", "--json"]);
+    let out = run_with_timeout(cmd)?;
+    usage::muse(&out, os::util::now())
+}
+
+fn query_grok() -> Option<Plan> {
+    let exe = grok_exe()?;
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(["usage", "--json"]);
+    let out = run_with_timeout(cmd)?;
+    usage::grok(&out, os::util::now())
 }
 fn codex_home() -> Option<PathBuf> {
     std::env::var_os("CODEX_HOME").filter(|p| !p.is_empty()).map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".codex")))

@@ -14,7 +14,7 @@ pub const PANIC: u32 = 101;
 fn spawn(how: &str, pid: u32) {
     if let Ok(exe) = std::env::current_exe() {
         // Its own process group, so closing a console does not take it along.
-        let _ = Command::new(exe).args([how, &pid.to_string()]).creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn();
+        let _ = Command::new(exe).args(["--role", util::role().as_str(), how, &pid.to_string()]).creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn();
     }
 }
 pub fn start() {
@@ -52,7 +52,7 @@ pub fn watch(pid: u32) {
     let (code, lived) = code;
     if (code == PANIC || code >= 0xC000_0000) && lived > 60 {
         if let Ok(exe) = std::env::current_exe() {
-            let _ = Command::new(exe).spawn();
+            let _ = Command::new(exe).args(["--role", util::role().as_str()]).spawn();
         }
         return;
     }
@@ -74,7 +74,7 @@ pub fn watch(pid: u32) {
 /// Each data folder has its own instance.
 fn name() -> HSTRING {
     let id = util::data_dir().to_string_lossy().to_lowercase().bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
-    HSTRING::from(format!("Local\\SmoothReimaginedShell-{id:016x}"))
+    HSTRING::from(format!("Local\\SmoothRemasterShell-{id:016x}"))
 }
 fn running() -> bool {
     unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &name()).map(|m| CloseHandle(m)).is_ok() }

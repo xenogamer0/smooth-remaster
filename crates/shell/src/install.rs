@@ -1,6 +1,7 @@
 //! Everything written outside the data folder: starting with Windows, the installed copy, and
 //! the connection to Claude Code. All of it belongs to the current user and can be undone.
-use crate::win::{call, Call};
+use crate::win::{call_role, Call};
+use smooth_core::config::Role;
 use smooth_core::i18n::tr;
 use smooth_core::store::write_atomic;
 use smooth_core::APP;
@@ -22,7 +23,7 @@ type Done = windows::core::Result<()>;
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Task Manager's switch for it.
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Smooth Reimagined";
+const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Smooth Remaster";
 
 fn exe() -> PathBuf {
     std::env::current_exe().unwrap_or_default()
@@ -49,15 +50,17 @@ fn folder(var: &str, rest: &str) -> PathBuf {
     PathBuf::from(std::env::var_os(var).unwrap_or_default()).join(rest)
 }
 fn home() -> PathBuf {
-    folder("LOCALAPPDATA", r"Programs\Smooth Reimagined")
+    folder("LOCALAPPDATA", r"Programs\Smooth Remaster")
 }
 fn shortcut() -> PathBuf {
-    folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Smooth Reimagined.lnk")
+    folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Smooth Remaster.lnk")
 }
 
 /// Ask the running copy to leave, and wait until its file is free.
 fn stop(file: &Path) -> Done {
-    call(Call::Quit);
+    for r in [Role::Top, Role::Taskbar] {
+        call_role(r, Call::Quit);
+    }
     for _ in 0..60 {
         if !file.exists() || std::fs::OpenOptions::new().write(true).open(file).is_ok() {
             return Ok(());
@@ -71,7 +74,7 @@ fn stop(file: &Path) -> Done {
 pub fn install() -> Done {
     // Shortcuts are written by a COM object.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
-    let (from, to) = (exe(), home().join("smooth-reimagined.exe"));
+    let (from, to) = (exe(), home().join("smooth-remaster.exe"));
     if from != to {
         stop(&to)?;
         std::fs::create_dir_all(home()).map_err(wrong)?;
@@ -105,7 +108,7 @@ pub fn install() -> Done {
 
 /// After an update: *Installed apps* in Windows should show the version that is there now.
 pub fn refresh() {
-    let to = home().join("smooth-reimagined.exe");
+    let to = home().join("smooth-remaster.exe");
     if exe() != to || util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_none() {
         return;
     }
@@ -120,8 +123,10 @@ pub fn uninstall() -> Done {
     if ask(tr("Remove Smooth from this computer?"), MB_YESNO | MB_ICONQUESTION) != IDYES {
         return Ok(());
     }
-    let to = home().join("smooth-reimagined.exe");
-    call(Call::Quit);
+    let to = home().join("smooth-remaster.exe");
+    for r in [Role::Top, Role::Taskbar] {
+        call_role(r, Call::Quit);
+    }
     std::thread::sleep(Duration::from_millis(1500));
     taskbar::restore();
     if claude_undo().is_ok() {
@@ -135,11 +140,12 @@ pub fn uninstall() -> Done {
     crate::update::clean_beside(&to);
     util::reg_delete_tree(HKEY_CURRENT_USER, REMOVE);
     // A folder chosen by a variable may hold more than our files.
-    let ours = std::env::var_os("SMOOTH_HOME").is_none() && util::data_dir().exists();
+    let root = util::root_dir();
+    let ours = std::env::var_os("SMOOTH_HOME").is_none() && root.exists();
     if ours && ask(tr("Delete your settings, notes and lists too?"), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES {
-        let _ = std::fs::remove_dir_all(util::data_dir());
+        let _ = std::fs::remove_dir_all(&root);
     } else if ours {
-        smooth_core::store::forget(&util::data_dir());
+        smooth_core::store::forget(&root);
     }
     ask(tr("Smooth has been removed."), MB_OK | MB_ICONINFORMATION);
     if exe() == to {

@@ -85,7 +85,7 @@ impl Plan {
     }
 }
 
-/// Where each account is shown. Unless told otherwise, the first account of each of the first three
+/// Where each account is shown. Unless told otherwise, the first account of each of the first five
 /// services is on the bar.
 pub fn seats(cfg: &Ai, plans: &[Plan]) -> Vec<Seat> {
     let mut makers: Vec<&str> = vec![];
@@ -96,7 +96,7 @@ pub fn seats(cfg: &Ai, plans: &[Plan]) -> Vec<Seat> {
             if first {
                 makers.push(&p.maker);
             }
-            cfg.accounts.get(&p.id).copied().unwrap_or(if first && makers.len() <= 3 { Seat::Bar } else { Seat::Panel })
+            cfg.accounts.get(&p.id).copied().unwrap_or(if first && makers.len() <= 5 { Seat::Bar } else { Seat::Panel })
         })
         .collect()
 }
@@ -300,6 +300,42 @@ pub fn antigravity(json: &str, seen: i64) -> Option<Plan> {
         name: "Antigravity".into(),
         maker: "Antigravity".into(),
         windows,
+        seen,
+        spare: 0,
+    })
+}
+
+/// Live output of `muse usage --json`.
+pub fn muse(json: &str, seen: i64) -> Option<Plan> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let allowance = v.get("allowance").filter(|a| a.is_object())?;
+    let mut windows = vec![];
+    for (k, length) in [("window", 5 * 3600), ("weekly", 7 * DAY)] {
+        let Some(w) = allowance.get(k).filter(|w| w.is_object()) else { continue };
+        let used = (num(w, &["usedPercent"])? as f32).clamp(0.0, 100.0);
+        let resets_at = w.get("resetsAtMs").and_then(moment).unwrap_or(0);
+        windows.push(Window { label: String::new(), used, resets_at, length });
+    }
+    (!windows.is_empty()).then(|| Plan { id: "muse".into(), name: "Muse".into(), maker: "Muse".into(), windows, seen, spare: 0 })
+}
+
+/// Live output of `grok usage --json`.
+pub fn grok(json: &str, seen: i64) -> Option<Plan> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    if v.get("status").and_then(Value::as_str) != Some("ok") {
+        return None;
+    }
+    let used = (num(&v, &["usedPercent"])? as f32).clamp(0.0, 100.0);
+    let length = match v.get("period").and_then(Value::as_str) {
+        Some("monthly") => 30 * DAY,
+        _ => 7 * DAY,
+    };
+    let resets_at = v.get("resetsAt").and_then(moment).unwrap_or(0);
+    Some(Plan {
+        id: "grok".into(),
+        name: "Grok".into(),
+        maker: "Grok".into(),
+        windows: vec![Window { label: String::new(), used, resets_at, length }],
         seen,
         spare: 0,
     })
@@ -559,9 +595,9 @@ mod tests {
     #[test]
     fn one_account_of_each_service_is_on_the_bar() {
         let p = |id: &str, maker: &str| Plan { id: id.into(), maker: maker.into(), ..Default::default() };
-        let all = [p("a", "A"), p("a2", "A"), p("b", "B"), p("c", "C"), p("d", "D")];
+        let all = [p("a", "A"), p("a2", "A"), p("b", "B"), p("c", "C"), p("d", "D"), p("e", "E"), p("f", "F")];
         let mut cfg = Ai::default();
-        assert_eq!(seats(&cfg, &all), [Seat::Bar, Seat::Panel, Seat::Bar, Seat::Bar, Seat::Panel]);
+        assert_eq!(seats(&cfg, &all), [Seat::Bar, Seat::Panel, Seat::Bar, Seat::Bar, Seat::Bar, Seat::Bar, Seat::Panel]);
         cfg.accounts = [("a".to_string(), Seat::Hidden), ("a2".to_string(), Seat::Bar)].into();
         assert_eq!(seats(&cfg, &all)[..2], [Seat::Hidden, Seat::Bar]);
     }
@@ -636,5 +672,27 @@ mod tests {
         assert!((main.used - 90.0).abs() < 0.01);
 
         assert_eq!(antigravity("{broken", 0), None);
+    }
+    #[test]
+    fn reads_muse_live() {
+        let json = r#"{"schemaVersion":1,"allowance":{"asOfMs":1782290000000,"window":{"usedPercent":12,"resetsAtMs":1782300000000},"weekly":{"usedPercent":130,"resetsAtMs":1782800000000}}}"#;
+        let p = muse(json, 100).unwrap();
+        assert_eq!((p.id.as_str(), p.name.as_str(), p.maker.as_str(), p.seen), ("muse", "Muse", "Muse", 100));
+        assert_eq!(p.windows, [win(12.0, 1782300000, 5 * 3600), win(100.0, 1782800000, 7 * DAY)]);
+        assert_eq!(muse(r#"{"allowance":null,"reason":"no_allowance"}"#, 0), None);
+        assert_eq!(muse("{broken", 0), None);
+    }
+    #[test]
+    fn reads_grok_live() {
+        let weekly = r#"{"status":"ok","plan":"Pro","period":"weekly","usedPercent":42.5,"resetsAt":"1970-01-08T00:00:00Z"}"#;
+        let p = grok(weekly, 50).unwrap();
+        assert_eq!((p.id.as_str(), p.name.as_str(), p.maker.as_str(), p.seen), ("grok", "Grok", "Grok", 50));
+        assert_eq!(p.windows, [win(42.5, 7 * DAY, 7 * DAY)]);
+
+        let monthly = r#"{"status":"ok","plan":"Pro","period":"monthly","usedPercent":15,"resetsAt":"1970-02-01T00:00:00Z"}"#;
+        assert_eq!(grok(monthly, 60).unwrap().windows[0].length, 30 * DAY);
+
+        assert_eq!(grok(r#"{"status":"error","usedPercent":10}"#, 0), None);
+        assert_eq!(grok("{broken", 0), None);
     }
 }

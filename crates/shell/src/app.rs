@@ -248,7 +248,7 @@ fn power_source_changed(before: Option<power::Battery>, after: Option<power::Bat
 impl App {
     pub fn new(run: Run) -> Result<App> {
         let _ = std::fs::create_dir_all(util::data_dir());
-        let cfg = Config::load(&file("config.toml"));
+        let cfg = Config::load_for(&file("config.toml"), util::role());
         let look = util::system_look();
         win::register()?;
         let host = win::host()?;
@@ -256,6 +256,7 @@ impl App {
         let gfx = Gfx::new()?;
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
+        st.place = smooth_core::config::Place::load(&util::root_dir().join("place.toml"));
         st.user = util::user_name();
         st.todos = store::load(&file("todos.json"));
         st.own = store::load(&file("events.json"));

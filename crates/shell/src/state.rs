@@ -2,7 +2,7 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island};
+use smooth_core::config::{Agents, AppsOn, Config, Island, Place};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -227,6 +227,7 @@ pub enum Act {
     Copy(String),
     Town(Town),
     Set(Change),
+    Place(Place),
     Autostart(bool),
     Claude(Claude),
     /// Ask for a new version now.
@@ -441,6 +442,7 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    pub place: Place,
 }
 
 impl State {
@@ -525,6 +527,7 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            place: Place::Top,
         }
     }
     pub fn today(&self) -> Date {

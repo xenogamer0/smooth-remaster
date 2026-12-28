@@ -22,6 +22,7 @@ mod update;
 mod views;
 mod win;
 
+use smooth_core::config::{Place, Role};
 use smooth_platform::{taskbar, util};
 use std::time::{Duration, Instant};
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
@@ -41,7 +42,19 @@ const PATIENCE: Duration = Duration::from_secs(2);
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let arg = |i: usize| args.get(i).map_or("", |s| s.as_str());
+    let (explicit_role, rest): (Option<Role>, &[String]) = if args.first().is_some_and(|a| a == "--role") {
+        let Some(r) = args.get(1).and_then(|s| Role::parse(s)) else {
+            eprintln!("unknown role\n{HELP}");
+            std::process::exit(2);
+        };
+        (Some(r), &args[2..])
+    } else {
+        (None, &args)
+    };
+    if let Some(r) = explicit_role {
+        util::set_role(r);
+    }
+    let arg = |i: usize| rest.get(i).map_or("", |s| s.as_str());
     let first = arg(0);
     if matches!(first, "--render" | "--help" | "-h" | "/?" | "--version") {
         // A program without a console can still write to the one it was started from.
@@ -56,21 +69,38 @@ fn main() {
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     smooth_core::i18n::set_language(util::system_look().language);
     match first {
-        "" | "--try" => run(first == "--try"),
+        "" | "--try" => {
+            if explicit_role.is_none() {
+                let place = Place::load(&util::root_dir().join("place.toml"));
+                match place {
+                    Place::Top => util::set_role(Role::Top),
+                    Place::Taskbar => util::set_role(Role::Taskbar),
+                    Place::Both => {
+                        util::set_role(Role::Top);
+                        if let Ok(exe) = std::env::current_exe() {
+                            let _ = std::process::Command::new(exe).args(["--role", "taskbar"]).spawn();
+                        }
+                    }
+                }
+            }
+            run(first == "--try");
+        }
         "--render" => {
-            if let Err(e) = render::run(&args[1..]) {
+            if let Err(e) = render::run(&rest[1..]) {
                 eprintln!("{e}");
                 std::process::exit(1);
             }
         }
         "--guard" => guard::detach(arg(1).parse().unwrap_or(0)),
         "--watch" => guard::watch(arg(1).parse().unwrap_or(0)),
-        "--handover" => update::hand_over(arg(1).parse().unwrap_or(0), arg(2), &args[3.min(args.len())..]),
+        "--handover" => update::hand_over(arg(1).parse().unwrap_or(0), arg(2), &rest[3.min(rest.len())..]),
         "--restore" => taskbar::restore(),
         "--quit" => {
             // Come back only when it is gone, so that whatever follows can start a new one.
-            if let Some(pid) = win::call(win::Call::Quit) {
-                guard::ended(pid, Duration::from_secs(10));
+            for r in [Role::Top, Role::Taskbar] {
+                if let Some(pid) = win::call_role(r, win::Call::Quit) {
+                    guard::ended(pid, Duration::from_secs(10));
+                }
             }
         }
         "--install" => end(install::install()),

@@ -1,5 +1,7 @@
 //! Small helpers shared by the other modules.
+use smooth_core::config::Role;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -35,13 +37,34 @@ pub fn take(p: PWSTR) -> String {
     }
 }
 
-/// `%LOCALAPPDATA%\Smooth`, or `SMOOTH_HOME` for tests and portable use.
-pub fn data_dir() -> PathBuf {
+static ROLE: OnceLock<Role> = OnceLock::new();
+
+pub fn set_role(r: Role) {
+    let _ = ROLE.set(r);
+}
+pub fn role() -> Role {
+    *ROLE.get().unwrap_or(&Role::Top)
+}
+
+/// `%LOCALAPPDATA%\Smooth Remaster`, or `SMOOTH_HOME` for tests and portable use.
+pub fn root_dir() -> PathBuf {
     if let Some(p) = std::env::var_os("SMOOTH_HOME") {
         return p.into();
     }
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     base.join(smooth_core::APP)
+}
+
+pub fn role_dir(r: Role) -> PathBuf {
+    let root = root_dir();
+    match r {
+        Role::Top => root,
+        Role::Taskbar => root.join("Taskbar"),
+    }
+}
+
+pub fn data_dir() -> PathBuf {
+    role_dir(role())
 }
 
 pub fn now() -> i64 {
