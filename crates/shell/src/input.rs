@@ -549,14 +549,31 @@ impl App {
                     self.dirty |= topic::MEDIA;
                 }
             }
+            Slide::SpotifySeek => {
+                if let Some(t) = &mut self.st.spotify {
+                    (t.position, t.at) = (t.duration * v as f64, Instant::now());
+                    self.dirty |= topic::MEDIA;
+                }
+            }
+            Slide::SpotifyVolume => self.set_spotify_volume(v),
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }
     fn slide_end(&mut self, s: &Slide) {
         // A song is moved once, when the finger lifts.
-        if let (Slide::Seek, Some(t)) = (s, &self.st.track) {
-            let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(t.position));
+        match s {
+            Slide::Seek => {
+                if let Some(t) = &self.st.track {
+                    let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(t.position));
+                }
+            }
+            Slide::SpotifySeek => {
+                if let Some(t) = &self.st.spotify {
+                    let _ = self.to.media.send(smooth_platform::media::Cmd::SpotifySeek(t.position));
+                }
+            }
+            _ => {}
         }
     }
 
@@ -607,6 +624,15 @@ impl App {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
+        if matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Spotify))) {
+            self.turned += delta;
+            let steps = self.turned / 120;
+            if steps != 0 {
+                self.turned -= steps * 120;
+                self.spotify_volume_step(steps * 5);
+            }
+            return;
+        }
         let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
         if bar {
             // Fine wheels send many small steps.
@@ -638,6 +664,34 @@ impl App {
     pub fn volume_shown(&mut self) {
         self.st.volume_until = Some(Instant::now() + Duration::from_millis(1500));
         self.dirty |= topic::SOUND | topic::PILL;
+    }
+    pub fn set_spotify_volume(&mut self, v: f32) {
+        let v = v.clamp(0.0, 1.0);
+        if self.st.spotify_info.has_cli {
+            self.st.spotify_info.volume = Some(v);
+            let _ = self.to.spotify.send(smooth_platform::spotify::Cmd::Volume(v));
+        } else {
+            let exe = self
+                .st
+                .sound
+                .sessions
+                .iter()
+                .find(|s| s.exe.to_ascii_lowercase().contains("spotify"))
+                .map(|s| s.exe.clone())
+                .or_else(|| self.st.wins.iter().find(|w| w.exe.to_ascii_lowercase().contains("spotify")).map(|w| w.exe.clone()));
+            if let Some(exe) = exe {
+                for x in self.st.sound.sessions.iter_mut().filter(|x| x.exe == exe) {
+                    x.volume = v;
+                }
+                let _ = self.to.audio.send(audio::Cmd::Session(exe, v));
+            }
+            self.st.spotify_info.volume = Some(v);
+        }
+        self.dirty |= topic::MEDIA;
+    }
+    pub fn spotify_volume_step(&mut self, delta_pct: i32) {
+        let cur = self.st.spotify_volume().unwrap_or(0.5);
+        self.set_spotify_volume((cur + delta_pct as f32 / 100.0).clamp(0.0, 1.0));
     }
 
     // Text.

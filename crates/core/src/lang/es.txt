@@ -559,3 +559,6 @@ Other windows cover the bar; it comes to the front while something is open = Otr
 Reads your limits from Antigravity = Lee tus límites desde Antigravity
 Ask the programs themselves = Preguntar a los propios programas
 Runs Codex, Claude and Antigravity in the background every few minutes = Ejecuta Codex, Claude y Antigravity en segundo plano cada pocos minutos
+Graphics card = Tarjeta gráfica
+Save to Liked Songs = Guardar en Tus me gusta
+Remove from Liked Songs = Quitar de Tus me gusta

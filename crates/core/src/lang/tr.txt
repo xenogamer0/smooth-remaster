@@ -559,3 +559,6 @@ Other windows cover the bar; it comes to the front while something is open = Di�
 Reads your limits from Antigravity = Antigravity'den limitlerinizi okur
 Ask the programs themselves = Programların kendilerine sor
 Runs Codex, Claude and Antigravity in the background every few minutes = Birkaç dakikada bir arka planda Codex, Claude ve Antigravity'yi çalıştırır
+Graphics card = Ekran kartı
+Save to Liked Songs = Beğenilen Şarkılara kaydet
+Remove from Liked Songs = Beğenilen Şarkılardan kaldır

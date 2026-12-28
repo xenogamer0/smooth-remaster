@@ -559,3 +559,6 @@ Other windows cover the bar; it comes to the front while something is open = 他
 Reads your limits from Antigravity = Antigravityから制限を読み取ります
 Ask the programs themselves = プログラム自体に直接問い合わせる
 Runs Codex, Claude and Antigravity in the background every few minutes = 数分ごとにバックグラウンドでCodex、Claude、Antigravityを実行します
+Graphics card = グラフィックスカード
+Save to Liked Songs = お気に入りの曲に保存
+Remove from Liked Songs = お気に入りの曲から削除

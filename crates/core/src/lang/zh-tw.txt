@@ -559,3 +559,6 @@ Other windows cover the bar; it comes to the front while something is open = 其
 Reads your limits from Antigravity = 從 Antigravity 讀取你的用量限額
 Ask the programs themselves = 直接向程式本身查詢
 Runs Codex, Claude and Antigravity in the background every few minutes = 每隔幾分鐘在背景執行 Codex、Claude 與 Antigravity
+Graphics card = 顯示卡
+Save to Liked Songs = 儲存至已按讚的歌曲
+Remove from Liked Songs = 從已按讚的歌曲中移除

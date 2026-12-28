@@ -557,3 +557,6 @@ Other windows cover the bar; it comes to the front while something is open = Má
 Reads your limits from Antigravity = Beolvassa a korlátokat az Antigravityből
 Ask the programs themselves = Maguk a programok megkérdezése
 Runs Codex, Claude and Antigravity in the background every few minutes = Néhány percenként a háttérben futtatja a Codexet, a Claude-ot és az Antigravityt
+Graphics card = Videokártya
+Save to Liked Songs = Mentés a Kedvelt dalok közé
+Remove from Liked Songs = Eltávolítás a Kedvelt dalok közül

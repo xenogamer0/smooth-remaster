@@ -60,7 +60,7 @@ fn main() {
                 audio::stop_listening();
             }
             "media" => {
-                let _tx = media::start(show("track"), show("players"));
+                let _tx = media::start(show("track"), show("players"), show("spotify"));
                 wait(900);
             }
             "net" => {
@@ -78,11 +78,11 @@ fn main() {
             }
             "stats" => {
                 let mut s = stats::Sampler::default();
-                s.sample(true, true);
+                s.sample(true, true, true);
                 s.top(5, false);
                 wait(500);
                 let t = Instant::now();
-                println!("{:?} in {:?}", s.sample(true, true), t.elapsed());
+                println!("{:?} in {:?}", s.sample(true, true, true), t.elapsed());
                 let t = Instant::now();
                 println!("{:#?} in {:?}", s.top(4, false), t.elapsed());
             }

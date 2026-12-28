@@ -557,3 +557,6 @@ Other windows cover the bar; it comes to the front while something is open = Ost
 Reads your limits from Antigravity = Čte vaše limity z Antigravity
 Ask the programs themselves = Ptát se přímo programů
 Runs Codex, Claude and Antigravity in the background every few minutes = Spouští Codex, Claude a Antigravity na pozadí každých pár minut
+Graphics card = Grafická karta
+Save to Liked Songs = Uložit do Oblíbených skladeb
+Remove from Liked Songs = Odebrat z Oblíbených skladeb

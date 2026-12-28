@@ -68,6 +68,12 @@ pub enum Cmd {
     Other,
     Players,
     Preview(u64, Button),
+    SpotifyChanged,
+    SpotifySong,
+    SpotifyToggle,
+    SpotifyNext,
+    SpotifyPrev,
+    SpotifySeek(f64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -173,6 +179,9 @@ struct Watch {
 }
 impl Watch {
     fn new(session: Session, tx: &Sender<Cmd>) -> Result<Watch> {
+        Self::new_with(session, tx, Cmd::Song, Cmd::Changed)
+    }
+    fn new_with(session: Session, tx: &Sender<Cmd>, song: Cmd, changed: Cmd) -> Result<Watch> {
         let send = |c: Cmd| {
             let tx = tx.clone();
             move || {
@@ -180,7 +189,7 @@ impl Watch {
                 Ok(())
             }
         };
-        let (a, b, c) = (send(Cmd::Song), send(Cmd::Changed), send(Cmd::Changed));
+        let (a, b, c) = (send(song), send(changed), send(changed));
         let tokens = [
             session.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| a()))?,
             session.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| b()))?,
@@ -223,7 +232,24 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usiz
     })
 }
 
-pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Sender<Cmd> {
+fn is_spotify(s: &Session) -> bool {
+    s.SourceAppUserModelId().is_ok_and(|h| h.to_string().to_ascii_lowercase().contains("spotify"))
+}
+
+fn read_song(s: &Session, song: &mut (String, String, Option<Arc<Pixels>>)) {
+    if let Ok(p) = s.TryGetMediaPropertiesAsync().and_then(|a| a.join()) {
+        let title = p.Title().map(|t| t.to_string()).unwrap_or_default();
+        let artist = p.Artist().map(|t| t.to_string()).unwrap_or_default();
+        let new = p.Thumbnail().ok().and_then(|t| cover(&t));
+        // Keep the same picture object when nothing changed, so nothing is redrawn.
+        let keep = song.0 == title && song.1 == artist && song.2.as_deref() == new.as_ref();
+        if !keep {
+            *song = (title, artist, new.map(Arc::new));
+        }
+    }
+}
+
+pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>, post_spotify: Post<Option<Track>>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let own = tx.clone();
     crate::util::thread("media", move || {
@@ -239,9 +265,12 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             Ok(())
         }));
         let mut watch: Option<Watch> = None;
+        let mut spotify_watch: Option<Watch> = None;
         let mut picked: Option<String> = None;
         let mut song = (String::new(), String::new(), None);
+        let mut spotify_song = (String::new(), String::new(), None);
         let mut last: Option<Track> = None;
+        let mut last_spotify: Option<Track> = None;
         let mut cmd = Cmd::Sessions;
         let mut transports = Vec::new();
         let mut players = Vec::new();
@@ -284,6 +313,15 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     cmd = Cmd::Song;
                 }
             }
+            let mut sp_song_dirty = cmd == Cmd::SpotifySong;
+            if cmd == Cmd::Sessions || spotify_watch.is_none() {
+                let sp = all.iter().find(|s| is_spotify(s)).cloned();
+                let same = matches!((&spotify_watch, &sp), (Some(w), Some(c)) if w.session == *c);
+                if !same {
+                    spotify_watch = sp.and_then(|c| Watch::new_with(c, &own, Cmd::SpotifySong, Cmd::SpotifyChanged).ok());
+                    sp_song_dirty = spotify_watch.is_some();
+                }
+            }
             if let Some(w) = &watch {
                 let s = &w.session;
                 let _ = match cmd {
@@ -294,31 +332,42 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     _ => Ok(()),
                 };
                 if cmd == Cmd::Song {
-                    if let Ok(p) = s.TryGetMediaPropertiesAsync().and_then(|a| a.join()) {
-                        let title = p.Title().map(|t| t.to_string()).unwrap_or_default();
-                        let artist = p.Artist().map(|t| t.to_string()).unwrap_or_default();
-                        let new = p.Thumbnail().ok().and_then(|t| cover(&t));
-                        // Keep the same picture object when nothing changed, so nothing is redrawn.
-                        let keep = song.0 == title && song.1 == artist && song.2.as_deref() == new.as_ref();
-                        if !keep {
-                            song = (title, artist, new.map(Arc::new));
-                        }
-                    }
+                    read_song(s, &mut song);
                 }
             } else {
                 song = Default::default();
+            }
+            if let Some(w) = &spotify_watch {
+                let s = &w.session;
+                let _ = match cmd {
+                    Cmd::SpotifyToggle => s.TryTogglePlayPauseAsync().map(|_| ()),
+                    Cmd::SpotifyNext => s.TrySkipNextAsync().map(|_| ()),
+                    Cmd::SpotifyPrev => s.TrySkipPreviousAsync().map(|_| ()),
+                    Cmd::SpotifySeek(t) => s.TryChangePlaybackPositionAsync((t * TICKS) as i64).map(|_| ()),
+                    _ => Ok(()),
+                };
+                if sp_song_dirty {
+                    read_song(s, &mut spotify_song);
+                }
+            } else {
+                spotify_song = Default::default();
             }
             let now = watch.as_ref().and_then(|w| read(&w.session, &song, all.len()).ok()).filter(|t| !t.title.is_empty());
             if now != last {
                 last = now.clone();
                 post(now);
             }
+            let sp_now = spotify_watch.as_ref().and_then(|w| read(&w.session, &spotify_song, all.len()).ok()).filter(|t| !t.title.is_empty());
+            if sp_now != last_spotify {
+                last_spotify = sp_now.clone();
+                post_spotify(sp_now);
+            }
             cmd = match rx.recv() {
                 Ok(c) => c,
                 Err(_) => break,
             };
             // Players announce every change several times over.
-            while cmd == Cmd::Changed {
+            while matches!(cmd, Cmd::Changed | Cmd::SpotifyChanged) {
                 match rx.try_recv() {
                     Ok(c) => cmd = c,
                     Err(_) => break,

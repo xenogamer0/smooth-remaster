@@ -558,3 +558,6 @@ Other windows cover the bar; it comes to the front while something is open = 다
 Reads your limits from Antigravity = Antigravity에서 한도를 읽어옵니다
 Ask the programs themselves = 프로그램에 직접 물어보기
 Runs Codex, Claude and Antigravity in the background every few minutes = 몇 분마다 백그라운드에서 Codex, Claude, Antigravity를 실행합니다
+Graphics card = 그래픽 카드
+Save to Liked Songs = 좋아요 표시한 곡에 저장
+Remove from Liked Songs = 좋아요 표시한 곡에서 제거

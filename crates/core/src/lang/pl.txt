@@ -556,3 +556,6 @@ Other windows cover the bar; it comes to the front while something is open = Inn
 Reads your limits from Antigravity = Odczytuje limity z Antigravity
 Ask the programs themselves = Pytaj bezpośrednio same programy
 Runs Codex, Claude and Antigravity in the background every few minutes = Uruchamia Codex, Claude i Antigravity w tle co kilka minut
+Graphics card = Karta graficzna
+Save to Liked Songs = Zapisz w Polubionych utworach
+Remove from Liked Songs = Usuń z Polubionych utworów

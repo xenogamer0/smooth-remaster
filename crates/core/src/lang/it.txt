@@ -556,3 +556,6 @@ Other windows cover the bar; it comes to the front while something is open = Le 
 Reads your limits from Antigravity = Legge i tuoi limiti da Antigravity
 Ask the programs themselves = Chiedi direttamente ai programmi
 Runs Codex, Claude and Antigravity in the background every few minutes = Esegue Codex, Claude e Antigravity in background ogni pochi minuti
+Graphics card = Scheda video
+Save to Liked Songs = Salva nei Brani che ti piacciono
+Remove from Liked Songs = Rimuovi dai Brani che ti piacciono

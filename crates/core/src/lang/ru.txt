@@ -556,3 +556,6 @@ Other windows cover the bar; it comes to the front while something is open = Д�
 Reads your limits from Antigravity = Читает ваши лимиты из Antigravity
 Ask the programs themselves = Спрашивать сами программы
 Runs Codex, Claude and Antigravity in the background every few minutes = Запускает Codex, Claude и Antigravity в фоне каждые несколько минут
+Graphics card = Видеокарта
+Save to Liked Songs = Добавить в любимые треки
+Remove from Liked Songs = Удалить из любимых треков

@@ -123,6 +123,7 @@ struct Passing {
 pub struct Services {
     pub audio: Sender<audio::Cmd>,
     pub media: Sender<media::Cmd>,
+    pub spotify: Sender<os::spotify::Cmd>,
     pub net: Sender<net::Cmd>,
     /// While something needs them.
     pub notes: Option<Sender<notify::Cmd>>,
@@ -265,7 +266,8 @@ impl App {
         st.autostart = crate::install::autostart();
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
-            media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
+            media: media::start(link.post(Msg::Track), link.post(Msg::Players), link.post(Msg::Spotify)),
+            spotify: os::spotify::start(link.post(Msg::SpotifyInfo)),
             net: net::start(link.post(Msg::Net)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
             light: power::brightness(link.post(Msg::Screens)),
@@ -492,7 +494,7 @@ impl App {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
         };
-        let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
+        let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Gpu | Island::Disk | Island::Network);
         let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
@@ -511,12 +513,14 @@ impl App {
         }
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
+        let spotify_panel = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Widget(Island::Spotify));
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
+        let spotify_playing = self.st.spotify.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
             let ms = left.subsec_millis() as u64 + 2;
             self.after(Tick::Second, if ms > 990 || left.is_zero() { 1 } else { ms });
-        } else if home && playing {
+        } else if (home && playing) || (spotify_panel && spotify_playing) {
             self.after(Tick::Second, 1000);
         }
         // When does what the pill shows run out?
@@ -556,7 +560,7 @@ impl App {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
                 }
-                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) { topic::MEDIA } else { 0 };
+                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home || p.what == What::Widget(Island::Spotify)) { topic::MEDIA } else { 0 };
             }
             Tick::Stats => {
                 let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
@@ -568,6 +572,7 @@ impl App {
                 let ask = StatsAsk {
                     disks: widget == Some(Island::Disk) || disk_bar,
                     disk_activity: widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
+                    gpu: widget == Some(Island::Gpu) || bar && self.st.cfg.bar.order.contains(&Island::Gpu),
                     top: match widget {
                         Some(Island::Memory) => Some(true),
                         Some(Island::Cpu) => Some(false),
@@ -938,6 +943,31 @@ impl App {
                 st.track = t;
                 self.dirty |= topic::MEDIA;
             }
+            Msg::Spotify(t) => {
+                let new = t.as_ref().and_then(|t| t.cover.clone());
+                match new {
+                    Some(p) => {
+                        if !st.spotify_cover.as_ref().is_some_and(|c| std::sync::Arc::ptr_eq(&c.0, &p)) {
+                            let tint = smooth_core::color::accent(&p.rgba());
+                            st.spotify_cover = Some((p.clone(), Bitmap::new(p.w, p.h, p.bgra.clone()), tint));
+                        }
+                    }
+                    None => st.spotify_cover = None,
+                }
+                let changed = st.spotify.as_ref().map(|x| (&x.title, &x.artist)) != t.as_ref().map(|x| (&x.title, &x.artist));
+                st.spotify = t;
+                self.dirty |= topic::MEDIA;
+                if changed && st.spotify.is_some() && (st.cfg.bar.order.contains(&Island::Spotify) || self.panel() == Some(&What::Widget(Island::Spotify))) {
+                    let _ = self.to.spotify.send(os::spotify::Cmd::Refresh);
+                }
+            }
+            Msg::SpotifyInfo(mut info) => {
+                if matches!(&self.grab, crate::input::Grab::Slide(Slide::SpotifyVolume, ..)) {
+                    info.volume = st.spotify_info.volume;
+                }
+                st.spotify_info = info;
+                self.dirty |= topic::MEDIA;
+            }
             Msg::Levels(v) => {
                 let playing = st.track.as_ref().is_some_and(|t| t.playing);
                 let Some(v) = active_levels(self.listening.is_some(), playing, v) else { return };
@@ -1005,6 +1035,12 @@ impl App {
             }
             Msg::Stats(s, top) => {
                 st.cpu.push_back(s.cpu);
+                if let Some(g) = s.gpu {
+                    st.gpu.push_back(g);
+                    while st.gpu.len() > 60 {
+                        st.gpu.pop_front();
+                    }
+                }
                 st.traffic.push_back((s.down as f32, s.up as f32));
                 while st.cpu.len() > 60 {
                     st.cpu.pop_front();
@@ -1698,7 +1734,7 @@ impl App {
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
         self.st.mixer = false;
-        let watch = matches!(w, What::Quick(Quick::Sound));
+        let watch = matches!(w, What::Quick(Quick::Sound)) || (matches!(w, What::Widget(Island::Spotify)) && !self.st.spotify_info.has_cli);
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
             What::Start => {
@@ -1736,9 +1772,12 @@ impl App {
                 self.st.screen_day = 0;
                 self.screen_time();
             }
-            What::Widget(Island::Memory | Island::Cpu | Island::Disk | Island::Network) => {
+            What::Widget(Island::Memory | Island::Cpu | Island::Gpu | Island::Disk | Island::Network) => {
                 self.st.top.clear();
                 self.later(Tick::Stats, 0);
+            }
+            What::Widget(Island::Spotify) => {
+                let _ = self.to.spotify.send(os::spotify::Cmd::Refresh);
             }
             What::Settings(_) => {
                 let c = &self.st.cfg;
