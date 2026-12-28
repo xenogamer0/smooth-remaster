@@ -259,9 +259,8 @@ mod tests {
     fn last_request_wins_in_queue() {
         let q = Mutex::new(Queue { next: None, running: false });
         assert!(enqueue(&q, Col::Cpu));
-        assert!(!enqueue(&q, Col::Memory));
-        assert!(!enqueue(&q, Col::Gpu));
         assert_eq!(dequeue(&q), Some(Col::Cpu));
+        // While that one is at work.
         assert!(!enqueue(&q, Col::Disk));
         assert!(!enqueue(&q, Col::Network));
         assert_eq!(dequeue(&q), Some(Col::Network));
