@@ -88,7 +88,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Bar => {
             let mut v = vec![];
-            if st.update.newer().is_some() {
+            if crate::update::ENABLED && st.update.newer().is_some() {
                 v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None];
             }
             v.extend([

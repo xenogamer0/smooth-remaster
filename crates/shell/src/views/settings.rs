@@ -55,7 +55,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
         ui.p.icon(gl, q.cut_left(18.0), 15.0, if on { c.accent } else { c.dim });
         q.cut_left(11.0);
         ui.text(name, q, 13.0, if on { 600 } else { 400 }, c.text);
-        if x == Page::About && ui.st.update.newer().is_some() {
+        if crate::update::ENABLED && x == Page::About && ui.st.update.newer().is_some() {
             ui.p.circle(r.right() - 14.0, r.cy(), 3.5, c.accent);
         }
     }
@@ -249,15 +249,18 @@ fn rows(l: &mut List, p: Page) {
                 );
             }
             l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
-            l.pick(
-                tr("Hide by itself"),
-                tr("Touch the screen edge to bring it back"),
-                picks!(cfg.bar.hide, bar.hide; tr("Never") => Hide::Never, tr("When in the way") => Hide::Covered, tr("Always") => Hide::Always),
-            );
-            match cfg.bar.hide {
-                Hide::Never => l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true),
-                Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
-                Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
+            l.toggle(tr("Stay on the desktop"), tr("Other windows cover the bar; it comes to the front while something is open"), cfg.bar.desktop, |c| c.bar.desktop ^= true);
+            if !cfg.bar.desktop {
+                l.pick(
+                    tr("Hide by itself"),
+                    tr("Touch the screen edge to bring it back"),
+                    picks!(cfg.bar.hide, bar.hide; tr("Never") => Hide::Never, tr("When in the way") => Hide::Covered, tr("Always") => Hide::Always),
+                );
+                match cfg.bar.hide {
+                    Hide::Never => l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true),
+                    Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
+                    Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
+                }
             }
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
@@ -389,6 +392,8 @@ fn rows(l: &mut List, p: Page) {
             ways.retain(|w| w.1 != Claude::App || st.found.claude);
             l.choose("Claude", sub, &ways.into_iter().map(|(n, c)| (n.to_string(), now == c, Act::Claude(c))).collect::<Vec<_>>());
             l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
+            l.toggle("Antigravity", tr("Reads your limits from Antigravity"), cfg.ai.antigravity, |c| c.ai.antigravity ^= true);
+            l.toggle(tr("Ask the programs themselves"), tr("Runs Codex, Claude and Antigravity in the background every few minutes"), cfg.ai.live, |c| c.ai.live ^= true);
             for (i, s) in cfg.ai.sources.iter().enumerate() {
                 let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
                 let sub = match st.found.own.get(i) {
@@ -468,18 +473,22 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::About => {
             l.section(smooth_core::APP);
-            let u = &st.update;
             let title = format!("{} {}", tr("Version"), Version::own());
-            let last = || u.looked.map_or(String::new(), |t| tr("looked at {}").replace("{}", &st.clock(minutes(t))));
-            match (&u.stage, u.newer()) {
-                (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
-                (_, Some(r)) => l.button(&title, &tr("Smooth {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
-                (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
-                (Stage::Failed(e), _) => l.button(&title, e, tr("Look again"), Act::LookForUpdate),
-                (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
-                (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
+            if crate::update::ENABLED {
+                let u = &st.update;
+                let last = || u.looked.map_or(String::new(), |t| tr("looked at {}").replace("{}", &st.clock(minutes(t))));
+                match (&u.stage, u.newer()) {
+                    (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
+                    (_, Some(r)) => l.button(&title, &tr("Smooth {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
+                    (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
+                    (Stage::Failed(e), _) => l.button(&title, e, tr("Look again"), Act::LookForUpdate),
+                    (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
+                    (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
+                }
+                l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
+            } else {
+                l.row(&title, "", 0.0);
             }
-            l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }

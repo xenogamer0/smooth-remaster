@@ -689,7 +689,7 @@ impl App {
                 self.dirty |= topic::APPS | topic::PILL;
             }
             Tick::Update => {
-                if self.st.cfg.general.updates && !self.st.update.busy() {
+                if crate::update::ENABLED && self.st.cfg.general.updates && !self.st.update.busy() {
                     crate::update::look(&self.link);
                     self.after(Tick::Update, LOOK);
                 }
@@ -836,7 +836,9 @@ impl App {
         }
         if ACTIVATED.contains(&code) {
             self.activated();
-            for s in &self.screens {
+            let desktop_front = wins::is_desktop(wins::foreground());
+            for s in &mut self.screens {
+                s.set_desktop_front(desktop_front);
                 // A tray app's own popup must be free to appear over Quick settings.
                 if !self.tray_menu.as_ref().is_some_and(|menu| menu.input == s.input) {
                     s.raise();
@@ -1346,8 +1348,8 @@ impl App {
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
     fn reserve(&mut self) {
         let c = &self.st.cfg;
-        wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
-        let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
+        wins::FOLLOW.store(!c.bar.desktop && c.bar.hide == Hide::Covered, Relaxed);
+        let on = !c.bar.desktop && c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
         for s in &mut self.screens {
             s.reserve(&self.st, on);
         }
@@ -1452,7 +1454,7 @@ impl App {
         self.reached.clear();
         for s in &self.screens {
             let reaches = |w: &wins::Win| !w.minimized && wins::reaches(w.hwnd, s.m.id, s.area(&self.st));
-            if self.st.cfg.bar.hide == Hide::Covered && self.st.wins.iter().any(reaches) {
+            if !self.st.cfg.bar.desktop && self.st.cfg.bar.hide == Hide::Covered && self.st.wins.iter().any(reaches) {
                 self.reached.push(s.m.id);
             }
             // What is in front on that screen decides, not only what has the keyboard.
@@ -1496,6 +1498,10 @@ impl App {
         if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && wins::fullscreen(front) == Some(p.monitor)) {
             self.close(false);
         }
+        let desktop_front = wins::is_desktop(front);
+        for s in &mut self.screens {
+            s.set_desktop_front(desktop_front);
+        }
         self.aside();
     }
     /// Show as much of the bar on each screen as is wanted there.
@@ -1505,7 +1511,7 @@ impl App {
             let full = self.covered.contains(&id) || self.game && self.covered.is_empty();
             self.screens[n].keep_off(&self.st, full);
             let s = &self.screens[n];
-            let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
+            let away = full || !self.st.cfg.bar.desktop && (self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id));
             // It does not leave from under the pointer, except for something that is full screen.
             if away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
                 self.revealed = Some(id);
@@ -2028,15 +2034,19 @@ impl App {
             crate::install::refresh();
             let _ = store::save(&crate::update::memory_file(), &self.memory);
         }
-        // Whoever has just updated may ask at once what is new. Otherwise there is no hurry, and maybe no network yet.
-        self.after(Tick::Update, if news == Some(News::Updated) { 1000 } else { 40_000 });
+        if crate::update::ENABLED {
+            // Whoever has just updated may ask at once what is new. Otherwise there is no hurry, and maybe no network yet.
+            self.after(Tick::Update, if news == Some(News::Updated) { 1000 } else { 40_000 });
+        }
         // By then the old copy has seen that this one is well.
         self.after(Tick::Clean, 40_000);
-        let own = own.to_string();
-        match news {
-            Some(News::Updated) => self.say_update(&tr("Smooth is now {}").replace("{}", &own), tr("Click to see what is new")),
-            Some(News::Failed(v)) => self.say_update(&tr("Smooth {} did not start").replace("{}", &v), &tr("So this is {} again").replace("{}", &own)),
-            None => {}
+        if crate::update::ENABLED {
+            let own = own.to_string();
+            match news {
+                Some(News::Updated) => self.say_update(&tr("Smooth is now {}").replace("{}", &own), tr("Click to see what is new")),
+                Some(News::Failed(v)) => self.say_update(&tr("Smooth {} did not start").replace("{}", &v), &tr("So this is {} again").replace("{}", &own)),
+                None => {}
+            }
         }
     }
     /// A word about a version; a click on it shows more.
@@ -2048,7 +2058,7 @@ impl App {
         }
     }
     pub fn look_for_update(&mut self) {
-        if !self.st.update.busy() {
+        if crate::update::ENABLED && !self.st.update.busy() {
             self.st.update.stage = Stage::Looking;
             self.dirty |= topic::UPDATE;
             crate::update::look(&self.link);
@@ -2134,8 +2144,13 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
+            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.bar.desktop)
         };
+        if was.bar.desktop != now.bar.desktop {
+            for s in &mut self.screens {
+                s.set_desktop(now.bar.desktop);
+            }
+        }
         if g(&was) != g(&now) {
             self.take_over();
             self.look_around();
@@ -2163,7 +2178,7 @@ impl App {
         if was.ai != now.ai {
             self.after(Tick::Limits, 0);
         }
-        if now.general.updates && !was.general.updates {
+        if crate::update::ENABLED && now.general.updates && !was.general.updates {
             self.look_for_update();
         }
         if was.feeds.github != now.feeds.github {

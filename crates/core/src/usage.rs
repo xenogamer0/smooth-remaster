@@ -164,6 +164,147 @@ pub fn claude(json: &str, seen: i64) -> Option<Plan> {
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
 }
 
+/// Live output of `codex app-server` for `account/rateLimits/read`.
+pub fn codex_live(json: &str, seen: i64) -> Option<Plan> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let result = v.get("result").unwrap_or(&v);
+    let limits = result
+        .get("rateLimitsByLimitId")
+        .and_then(|m| m.get("codex"))
+        .or_else(|| result.get("rateLimits"))?;
+    let mut windows = vec![];
+    for k in ["primary", "secondary"] {
+        let Some(w) = limits.get(k).filter(|w| w.is_object()) else { continue };
+        let used = (num(w, &["usedPercent", "used_percent"])? as f32).clamp(0.0, 100.0);
+        let long = num(w, &["windowDurationMins", "window_minutes"])
+            .map(|m| length(Some(m)))
+            .unwrap_or(if k == "primary" { 5 * 3600 } else { 7 * DAY });
+        let resets_at = w
+            .get("resetsAt")
+            .and_then(moment)
+            .or_else(|| num(w, &["resets_at", "reset_at"]).map(secs))
+            .unwrap_or(0);
+        windows.push(Window { label: String::new(), used, resets_at, length: long });
+    }
+    (!windows.is_empty()).then(|| Plan { id: "codex".into(), name: "Codex".into(), maker: "Codex".into(), windows, seen, spare: 0 })
+}
+
+/// `7pm`, `10:40pm` or `Jan 4, 9am` in local time: the next such moment. `ahead`: how far local time is ahead of UTC.
+fn coming(text: &str, now: i64, ahead: i64) -> Option<i64> {
+    let text = text.trim().to_ascii_lowercase();
+    let (day, time) = match text.split_once(',') {
+        Some((d, t)) => (Some(d), t.trim()),
+        None => (None, text.as_str()),
+    };
+    let (clock, late) = time.strip_suffix("pm").map(|t| (t, true)).or_else(|| time.strip_suffix("am").map(|t| (t, false)))?;
+    let (h, m) = clock.split_once(':').unwrap_or((clock, "0"));
+    let (h, m) = (h.trim().parse::<i64>().ok().filter(|h| (1..=12).contains(h))?, m.trim().parse::<i64>().ok().filter(|m| (0..60).contains(m))?);
+    let secs = (h % 12 + if late { 12 } else { 0 }) * 3600 + m * 60;
+    let local = now + ahead;
+    let today = local.div_euclid(DAY);
+    let days = match day {
+        None if today * DAY + secs < local => today + 1,
+        None => today,
+        Some(d) => {
+            const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+            let (month, d) = d.split_once(' ')?;
+            let month = MONTHS.iter().position(|m| month.starts_with(m))? + 1;
+            let d = d.trim().parse::<u32>().ok()?;
+            // The year is not said: the first such day that is not over.
+            (today..today + 370).find(|n| {
+                let x = Date::of(n * DAY);
+                (x.m as usize, x.d as u32) == (month, d)
+            })?
+        }
+    };
+    Some(days * DAY + secs - ahead)
+}
+
+/// Live output of `claude -p /usage --output-format json ...`.
+pub fn claude_live(json: &str, seen: i64, ahead: i64) -> Option<Plan> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let text = v.get("result").and_then(Value::as_str)?;
+    let pct = |line: &str| -> Option<f32> {
+        let before = line.split('%').next()?;
+        let token = before.split_whitespace().last()?;
+        Some(token.parse::<f32>().ok()?.clamp(0.0, 100.0))
+    };
+    let resets = |line: &str| line.split_once("resets ").and_then(|(_, t)| coming(t.split('(').next()?, seen, ahead)).unwrap_or(0);
+    let mut session = None;
+    let mut week = None;
+    for line in text.lines() {
+        let low = line.to_ascii_lowercase();
+        if session.is_none() && low.contains("current session") {
+            if let Some(used) = pct(line) {
+                session = Some(Window { label: String::new(), used, resets_at: resets(line), length: 5 * 3600 });
+            }
+        } else if week.is_none() && low.contains("current week") && (low.contains("all models") || !low.contains('(')) {
+            if let Some(used) = pct(line) {
+                week = Some(Window { label: String::new(), used, resets_at: resets(line), length: 7 * DAY });
+            }
+        }
+    }
+    let windows: Vec<_> = [session, week].into_iter().flatten().collect();
+    (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
+}
+
+/// Live output of `agy usage --json`.
+pub fn antigravity(json: &str, seen: i64) -> Option<Plan> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let groups = v.pointer("/command/data/groups")?.as_array()?;
+    let mut parsed: Vec<(String, Vec<Window>)> = vec![];
+    for g in groups {
+        let gname = ["name", "label", "id"]
+            .iter()
+            .find_map(|k| g.get(*k).and_then(Value::as_str))
+            .unwrap_or_default()
+            .to_string();
+        let Some(buckets) = g.get("buckets").and_then(Value::as_array) else { continue };
+        let mut wins = vec![];
+        for b in buckets {
+            if b.get("disabled").and_then(Value::as_bool) == Some(true) {
+                continue;
+            }
+            let Some(rem) = num(b, &["remaining_fraction"]) else { continue };
+            let used = ((1.0 - rem) * 100.0).clamp(0.0, 100.0) as f32;
+            let resets_at = b.get("reset_time").and_then(moment).unwrap_or(0);
+            let length = if b.get("window").and_then(Value::as_str) == Some("weekly") { 7 * DAY } else { 5 * 3600 };
+            let bid = b.get("id").and_then(Value::as_str).unwrap_or_default();
+            wins.push(Window { label: bid.to_string(), used, resets_at, length });
+        }
+        if !wins.is_empty() {
+            parsed.push((gname, wins));
+        }
+    }
+    let multi = parsed.len() > 1;
+    let mut windows = vec![];
+    for (gname, wins) in parsed {
+        for mut w in wins {
+            w.label = if multi {
+                // Its own models are the plan; the others are extras.
+                if w.label.starts_with("gemini") {
+                    String::new()
+                } else if gname.is_empty() {
+                    w.label
+                } else {
+                    gname.clone()
+                }
+            } else {
+                String::new()
+            };
+            windows.push(w);
+        }
+    }
+    (!windows.is_empty()).then(|| Plan {
+        id: "antigravity".into(),
+        name: "Antigravity".into(),
+        maker: "Antigravity".into(),
+        windows,
+        seen,
+        spare: 0,
+    })
+}
+
 /// Session files arrive in descending modification order. A later write can be
 /// unrelated to limits, so compare the readings themselves until no newer one can fit.
 pub fn newest_codex<T>(files: &[(i64, T)], signed_in: Option<i64>, read: impl Fn(&T) -> Option<Vec<u8>>) -> Option<Plan> {
@@ -444,5 +585,56 @@ mod tests {
     #[test]
     fn says_it_once() {
         assert_eq!([turn(89.0, 91.0), turn(91.0, 95.0), turn(95.0, 89.0), turn(95.0, 0.0), turn(0.0, 10.0)], [Some(Turn::NearlyOut), None, None, Some(Turn::Fresh), None]);
+    }
+    #[test]
+    fn reads_codex_live() {
+        let full = r#"{"id":2,"result":{"rateLimitsByLimitId":{"codex":{"primary":{"usedPercent":25,"windowDurationMins":300,"resetsAt":1782300000},"secondary":{"usedPercent":40,"windowDurationMins":10080,"resetsAt":1782800000}}}}}"#;
+        let p = codex_live(full, 100).unwrap();
+        assert_eq!((p.id.as_str(), p.name.as_str(), p.seen), ("codex", "Codex", 100));
+        assert_eq!(p.windows, [win(25.0, 1782300000, 18000), win(40.0, 1782800000, 7 * DAY)]);
+
+        let no_sec = r#"{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":75,"windowDurationMins":300,"resetsAt":1782300000},"secondary":null}}}"#;
+        let p2 = codex_live(no_sec, 200).unwrap();
+        assert_eq!(p2.windows, [win(75.0, 1782300000, 18000)]);
+
+        assert_eq!(codex_live("{broken", 0), None);
+        assert_eq!(codex_live(r#"{"id":2,"result":{}}"#, 0), None);
+    }
+    #[test]
+    fn reads_claude_live() {
+        let with_time = r#"{"result":"Current session: 12% used · resets 7pm (America/Sao_Paulo)\nCurrent week (all models): 30% used · resets Jan 4, 9am (America/Sao_Paulo)"}"#;
+        let p = claude_live(with_time, 50, -3 * 3600).unwrap();
+        assert_eq!((p.id.as_str(), p.name.as_str(), p.seen), ("claude", "Claude", 50));
+        // Local time is 21:00 on 31 December 1969.
+        assert_eq!(p.windows, [win(12.0, 22 * 3600, 5 * 3600), win(30.0, 3 * DAY + 12 * 3600, 7 * DAY)]);
+
+        let without_time = r#"{"result":"Current session: 88% used\nCurrent week (all models): 45% used"}"#;
+        let p2 = claude_live(without_time, 60, 0).unwrap();
+        assert_eq!(p2.windows, [win(88.0, 0, 5 * 3600), win(45.0, 0, 7 * DAY)]);
+
+        assert_eq!(claude_live("{broken", 0, 0), None);
+        assert_eq!(claude_live(r#"{"result":"nothing here"}"#, 0, 0), None);
+    }
+    #[test]
+    fn reads_antigravity_live() {
+        let json = r#"{"command":{"data":{"groups":[
+            {"name":"Claude","buckets":[{"id":"b1","window":"weekly","remaining_fraction":0.25,"reset_time":"1970-01-02T00:00:00Z","disabled":false}]},
+            {"name":"Gemini","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.10,"reset_time":"1970-01-02T01:00:00Z","disabled":false}]},
+            {"name":"Disabled","buckets":[{"id":"b3","window":"5h","remaining_fraction":0.0,"reset_time":"1970-01-02T00:00:00Z","disabled":true}]}
+        ]}}}"#;
+        let p = antigravity(json, 10).unwrap();
+        assert_eq!((p.id.as_str(), p.name.as_str(), p.maker.as_str()), ("antigravity", "Antigravity", "Antigravity"));
+        assert_eq!(p.windows.len(), 2);
+        assert_eq!(p.windows[0].label, "Claude");
+        assert!((p.windows[0].used - 75.0).abs() < 0.01);
+        assert_eq!((p.windows[0].length, p.windows[1].length), (7 * DAY, 5 * 3600));
+        assert_eq!(p.windows[1].label, "");
+        assert!((p.windows[1].used - 90.0).abs() < 0.01);
+        // Its own models stand for the plan.
+        let main = p.main(Number::Fullest, 0).unwrap();
+        assert_eq!(main.label, "");
+        assert!((main.used - 90.0).abs() < 0.01);
+
+        assert_eq!(antigravity("{broken", 0), None);
     }
 }

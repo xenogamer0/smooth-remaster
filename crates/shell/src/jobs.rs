@@ -421,6 +421,11 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         if let Some(home) = &home {
             all.extend(codex(home.join("sessions"), codex_since));
         }
+        if cfg.live {
+            let cached = live_cached(&cfg);
+            all.extend(cached);
+            maybe_refresh_live(&link, &cfg);
+        }
         let files = t3_files();
         let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|f| usage::t3(&std::fs::read_to_string(f).ok()?)).collect();
         // It reads all accounts together, so one that stayed behind was removed there.
@@ -482,6 +487,280 @@ fn claude_app(f: Dated) -> Option<Plan> {
         *kept = Some((f, text));
     }
     usage::claude_app(&kept.as_ref()?.1, os::util::now())
+}
+
+#[derive(Default)]
+struct LiveState {
+    running: bool,
+    last: Option<Instant>,
+    codex: Option<Plan>,
+    claude: Option<Plan>,
+    antigravity: Option<Plan>,
+}
+
+static LIVE: Mutex<LiveState> = Mutex::new(LiveState { running: false, last: None, codex: None, claude: None, antigravity: None });
+
+fn live_cached(cfg: &smooth_core::config::Ai) -> Vec<Plan> {
+    let s = LIVE.lock().unwrap();
+    let mut v = vec![];
+    if cfg.codex {
+        v.extend(s.codex.clone());
+    }
+    if cfg.claude {
+        v.extend(s.claude.clone());
+    }
+    if cfg.antigravity {
+        v.extend(s.antigravity.clone());
+    }
+    v
+}
+
+fn maybe_refresh_live(link: &Link, cfg: &smooth_core::config::Ai) {
+    let should = {
+        let mut s = LIVE.lock().unwrap();
+        if s.running || s.last.is_some_and(|t| t.elapsed() < Duration::from_secs(300)) {
+            false
+        } else {
+            s.running = true;
+            true
+        }
+    };
+    if !should {
+        return;
+    }
+    let (link, cfg) = (link.clone(), cfg.clone());
+    thread("limits-live", move || {
+        let (mut cx, mut cl, mut ag) = (None, None, None);
+        std::thread::scope(|s| {
+            let h_codex = cfg.codex.then(|| s.spawn(query_codex));
+            let h_claude = cfg.claude.then(|| s.spawn(query_claude));
+            let h_ag = cfg.antigravity.then(|| s.spawn(query_antigravity));
+            cx = h_codex.and_then(|h| h.join().ok().flatten());
+            cl = h_claude.and_then(|h| h.join().ok().flatten());
+            ag = h_ag.and_then(|h| h.join().ok().flatten());
+        });
+        {
+            let mut s = LIVE.lock().unwrap();
+            if cx.is_some() {
+                s.codex = cx;
+            }
+            if cl.is_some() {
+                s.claude = cl;
+            }
+            if ag.is_some() {
+                s.antigravity = ag;
+            }
+            s.last = Some(Instant::now());
+            s.running = false;
+        }
+        limits(&link, &cfg);
+    });
+}
+
+struct Job(windows::Win32::Foundation::HANDLE);
+impl Job {
+    fn new() -> Option<Self> {
+        use windows::Win32::System::JobObjects::{
+            CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        };
+        unsafe {
+            let h = CreateJobObjectW(None, None).ok()?;
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let _ = SetInformationJobObject(
+                h,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const _,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            Some(Self(h))
+        }
+    }
+    fn assign(&self, child: &std::process::Child) {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::System::JobObjects::AssignProcessToJobObject;
+        unsafe {
+            let _ = AssignProcessToJobObject(self.0, HANDLE(child.as_raw_handle() as _));
+        }
+    }
+    fn kill(&self) {
+        use windows::Win32::System::JobObjects::TerminateJobObject;
+        unsafe {
+            let _ = TerminateJobObject(self.0, 1);
+        }
+    }
+}
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.kill();
+        unsafe {
+            let _ = windows::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
+}
+
+fn find_in_path(names: &[&str]) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        for name in names {
+            let p = dir.join(name);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+fn codex_exe() -> Option<PathBuf> {
+    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+        let bin = local.join("OpenAI").join("Codex").join("bin");
+        if let Some(best) = std::fs::read_dir(bin)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path().join("codex.exe"))
+            .filter(|p| p.is_file())
+            .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p)))
+            .max_by_key(|x| x.0)
+        {
+            return Some(best.1);
+        }
+    }
+    find_in_path(&["codex.exe", "codex.cmd"])
+}
+
+fn claude_exe() -> Option<PathBuf> {
+    find_in_path(&["claude.exe", "claude.cmd"]).or_else(|| {
+        let p = PathBuf::from(std::env::var_os("USERPROFILE")?).join(".local").join("bin").join("claude.exe");
+        p.is_file().then_some(p)
+    })
+}
+
+fn agy_exe() -> Option<PathBuf> {
+    find_in_path(&["agy.exe", "agy.cmd"]).or_else(|| {
+        let p = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("agy").join("bin").join("agy.exe");
+        p.is_file().then_some(p)
+    })
+}
+
+fn run_with_timeout(mut cmd: std::process::Command) -> Option<String> {
+    use std::io::Read;
+    use std::os::windows::process::CommandExt;
+    use std::process::Stdio;
+    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0);
+    let job = Job::new();
+    let mut child = cmd.spawn().ok()?;
+    if let Some(j) = &job {
+        j.assign(&child);
+    }
+    let mut stdout = child.stdout.take()?;
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let mut buf = String::new();
+        let _ = stdout.read_to_string(&mut buf);
+        let _ = tx.send(buf);
+    });
+    let res = rx.recv_timeout(Duration::from_secs(30)).ok();
+    if res.is_none() {
+        if let Some(j) = &job {
+            j.kill();
+        }
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+    res
+}
+
+fn query_codex() -> Option<Plan> {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+
+    let exe = codex_exe()?;
+    let job = Job::new();
+    let mut child = Command::new(exe)
+        .arg("app-server")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .spawn()
+        .ok()?;
+    if let Some(j) = &job {
+        j.assign(&child);
+    }
+    let mut stdin = child.stdin.take()?;
+    let stdout = child.stdout.take()?;
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let init = format!(
+            r#"{{"id":1,"method":"initialize","params":{{"clientInfo":{{"name":"smooth-reimagined","title":"Smooth Reimagined","version":"{}"}}}}}}"#,
+            env!("CARGO_PKG_VERSION")
+        );
+        if writeln!(stdin, "{init}").is_err() || stdin.flush().is_err() {
+            return;
+        }
+        let mut lines = BufReader::new(stdout).lines();
+        let has_id = |line: &str, want: i64| {
+            serde_json::from_str::<serde_json::Value>(line)
+                .ok()
+                .and_then(|v| v.get("id")?.as_i64())
+                == Some(want)
+        };
+        let mut got_init = false;
+        while let Some(Ok(line)) = lines.next() {
+            if has_id(&line, 1) {
+                got_init = true;
+                break;
+            }
+        }
+        if !got_init {
+            return;
+        }
+        if writeln!(stdin, r#"{{"method":"initialized"}}"#).is_err()
+            || writeln!(stdin, r#"{{"id":2,"method":"account/rateLimits/read"}}"#).is_err()
+            || stdin.flush().is_err()
+        {
+            return;
+        }
+        while let Some(Ok(line)) = lines.next() {
+            if has_id(&line, 2) {
+                let _ = tx.send(line);
+                break;
+            }
+        }
+    });
+    let line = rx.recv_timeout(Duration::from_secs(30)).ok();
+    if let Some(j) = &job {
+        j.kill();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    line.and_then(|l| usage::codex_live(&l, os::util::now()))
+}
+
+fn query_claude() -> Option<Plan> {
+    let exe = claude_exe()?;
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(["-p", "/usage", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "project"])
+        .current_dir(data_dir());
+    let out = run_with_timeout(cmd)?;
+    let now = os::util::now();
+    usage::claude_live(&out, now, os::util::to_local(now) - now)
+}
+
+fn query_antigravity() -> Option<Plan> {
+    let exe = agy_exe()?;
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(["usage", "--json"]);
+    let out = run_with_timeout(cmd)?;
+    usage::antigravity(&out, os::util::now())
 }
 fn codex_home() -> Option<PathBuf> {
     std::env::var_os("CODEX_HOME").filter(|p| !p.is_empty()).map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".codex")))

@@ -175,6 +175,9 @@ pub struct Overlay {
     /// Something is full screen here, and the edge belongs to it.
     kept_off: bool,
     hide_at: Option<Instant>,
+    desktop: bool,
+    desktop_front: bool,
+    topmost: Option<bool>,
 }
 
 impl Overlay {
@@ -198,7 +201,7 @@ impl Overlay {
         root.Children()?.InsertAtTop(&touch.visual)?;
         root.Children()?.InsertAtTop(&bars)?;
         root.Children()?.InsertAtTop(&panels)?;
-        let o = Overlay {
+        let mut o = Overlay {
             ctx: Ctx { apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
             m: m.clone(),
             scale,
@@ -236,9 +239,13 @@ impl Overlay {
             unseen: false,
             kept_off: false,
             hide_at: None,
+            desktop: st.cfg.bar.desktop,
+            desktop_front: smooth_platform::wins::is_desktop(smooth_platform::wins::foreground()),
+            topmost: None,
         };
         win::visible(show, true);
         win::visible(input, true);
+        o.layer();
         Ok(o)
     }
     fn shadow(st: &State) -> f32 {
@@ -317,6 +324,7 @@ impl Overlay {
 
     /// Bring everything on this screen in line with the state.
     pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
+        self.desktop = st.cfg.bar.desktop;
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
@@ -454,6 +462,7 @@ impl Overlay {
             self.pictures(motion);
         }
         self.mask(st);
+        self.layer();
         Ok(())
     }
 
@@ -766,7 +775,7 @@ impl Overlay {
             // Gone from the screen altogether, so the system can hand it to the video or the game.
             self.hide_at = Some(Instant::now() + time + Duration::from_millis(60));
             if !self.kept_off {
-                win::raise(self.input);
+                self.raise();
             }
         } else if was == Side::Gone {
             self.wake();
@@ -776,8 +785,7 @@ impl Overlay {
     fn wake(&mut self) {
         self.hide_at = None;
         win::visible(self.show, true);
-        win::raise(self.show);
-        win::raise(self.input);
+        self.raise();
     }
     /// Leave the edge to what is full screen: neither the pointer nor clicks end up with us there.
     pub fn keep_off(&mut self, st: &State, on: bool) {
@@ -822,7 +830,7 @@ impl Overlay {
             self.panels.Children()?.InsertAtTop(&v.root)?;
             self.held = Some(v);
             // Over windows that stay on top as well.
-            self.raise();
+            self.layer();
         }
         let v = self.held.as_ref().unwrap();
         v.at((at.0 - self.m.x) as f32, (at.1 - self.m.y) as f32)?;
@@ -836,10 +844,12 @@ impl Overlay {
             let _ = v.leave(motion.retreat(), time);
         }
         self.fading_drags.push((v.root, Instant::now() + time));
+        self.layer();
     }
     pub fn end_flight(&mut self) -> bool {
         let Some(v) = self.shot_flight.take() else { return false };
         let _ = self.panels.Children().and_then(|c| c.Remove(&v));
+        self.layer();
         true
     }
     /// The picture of a screenshot flies from the pointer into the pill. Says when it is there; `None`
@@ -861,6 +871,7 @@ impl Overlay {
         let v = smooth_compose::play::fly(&self.gfx, b, k, from, to, views::bar::SHOT_ROUND * k, f.fresh, time).ok()?;
         self.panels.Children().and_then(|c| c.InsertAtTop(&v)).ok()?;
         self.shot_flight = Some(v);
+        self.layer();
         Some(time)
     }
     /// Something has landed in an island: it gives way for a moment.
@@ -918,14 +929,59 @@ impl Overlay {
             win::visible(self.show, false);
         }
         soon(self.hide_at);
+        self.layer();
         next
     }
-    pub fn raise(&self) {
-        if self.side != Side::Gone {
-            win::raise(self.show);
-            win::raise(self.input);
+    pub fn set_desktop(&mut self, on: bool) {
+        if std::mem::replace(&mut self.desktop, on) != on {
+            self.layer();
+        }
+    }
+    pub fn set_desktop_front(&mut self, front: bool) {
+        if std::mem::replace(&mut self.desktop_front, front) != front {
+            self.layer();
+        }
+    }
+    fn want_top(&self) -> bool {
+        if !self.desktop {
+            return true;
+        }
+        self.desktop_front
+            || self.pop.is_some()
+            || self.sheet.is_some()
+            || self.menu.is_some()
+            || self.tip.is_some()
+            || self.cargo.is_some()
+            || self.held.is_some()
+            || !self.fading_drags.is_empty()
+            || self.shot_flight.is_some()
+            || !self.leaving.is_empty()
+            || self.bar.iter().any(|(_, s)| !matches!(s.what, What::Island(_)))
+    }
+    pub fn layer(&mut self) {
+        self.apply_layer(false);
+    }
+    pub fn raise(&mut self) {
+        self.apply_layer(true);
+    }
+    fn apply_layer(&mut self, force: bool) {
+        let top = self.want_top();
+        if !force && self.topmost == Some(top) {
+            return;
+        }
+        self.topmost = Some(top);
+        if top {
+            if self.side != Side::Gone {
+                win::raise(self.show);
+                win::raise(self.input);
+            } else if !self.kept_off {
+                win::raise(self.input);
+            }
+        } else if self.side != Side::Gone {
+            win::lower(self.input);
+            win::lower(self.show);
         } else if !self.kept_off {
-            win::raise(self.input);
+            win::lower(self.input);
         }
     }
 }

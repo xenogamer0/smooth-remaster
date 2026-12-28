@@ -170,6 +170,22 @@ pub fn load_track(c: &Palette, v: f32) -> Color {
         c.track
     }
 }
+pub fn ai_color(c: &Palette, v: f32) -> Color {
+    if v >= 0.90 {
+        c.bad
+    } else if v >= 0.75 {
+        c.warn
+    } else {
+        c.accent
+    }
+}
+pub fn ai_track(c: &Palette, v: f32) -> Color {
+    if v >= 0.75 {
+        ai_color(c, v).alpha(0.3)
+    } else {
+        c.track
+    }
+}
 /// How far a limit is used, in words.
 pub fn limit(ai: &Ai, used: f32) -> String {
     let p = percent(ai.shown(used / 100.0));
@@ -381,7 +397,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.add(24.0, |ui, r| {
                     for (i, (_, w)) in on_bar(st).take(3).enumerate() {
                         let v = w.used / 100.0;
-                        ui.p.ring(r.cx(), r.cy(), 10.6 - 3.7 * i as f32, 2.3, cfg.shown(v), if v > 0.8 { load_color(&c, v) } else { c.dim }, load_track(&c, v));
+                        ui.p.ring(r.cx(), r.cy(), 10.6 - 3.7 * i as f32, 2.3, cfg.shown(v), if v >= 0.75 { ai_color(&c, v) } else { c.dim }, ai_track(&c, v));
                     }
                 });
                 f.x += (f.h - 24.0) / 2.0;
@@ -392,7 +408,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 let shown = cfg.shown(v);
                 f.gap(if any { 12.0 } else { 0.0 });
                 any = true;
-                f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, shown, load_color(&c, v), load_track(&c, v)));
+                f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, shown, ai_color(&c, v), ai_track(&c, v)));
                 f.gap(7.0);
                 if cfg.detail == Detail::Names {
                     f.text(&p.name, 12.5, 400, c.dim);

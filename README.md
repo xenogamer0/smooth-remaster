@@ -1,3 +1,5 @@
+> **Smooth Reimagined** is a GPL-3.0 fork of [Smooth](https://github.com/fursonek/smooth) by Smooth contributors. It runs alongside the original with its own identity and data folder (`smooth-reimagined.exe`), disables automatic updates, adds a desktop mode where the bar stays at the bottom of the window stack unless something is open or Win+D is active, uses lighter first-run defaults with an optional Apps island, and reads live AI usage limits directly from Codex, Claude, and Antigravity.
+
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
 <h1 align="center">Smooth</h1>
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
