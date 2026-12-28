@@ -552,3 +552,6 @@ km/h = km/h
 10 s = 10 mp
 20 s = 20 mp
 Auto = Auto
+Graphics card = Videokártya
+Save to Liked Songs = Mentés a Kedvelt dalok közé
+Remove from Liked Songs = Eltávolítás a Kedvelt dalok közül

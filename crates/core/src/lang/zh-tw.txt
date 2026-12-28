@@ -554,3 +554,6 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Graphics card = 顯示卡
+Save to Liked Songs = 儲存至已按讚的歌曲
+Remove from Liked Songs = 從已按讚的歌曲中移除

@@ -25,6 +25,10 @@ pub struct Disk {
 pub struct Stats {
     /// 0–1.
     pub cpu: f32,
+    /// 0–1.
+    pub gpu: Option<f32>,
+    /// Degrees Celsius.
+    pub gpu_temp: Option<f32>,
     pub mem_used: u64,
     pub mem_total: u64,
     pub disks: Vec<Disk>,
@@ -49,6 +53,7 @@ pub struct Sampler {
     per_process: HashMap<u32, (u64, u64)>,
     process_total: u64,
     top_at: Option<Instant>,
+    gpu: Option<crate::gpu::Gpu>,
 }
 
 fn ft(t: FILETIME) -> u64 {
@@ -64,7 +69,7 @@ fn cpu_times() -> (u64, u64) {
 }
 
 impl Sampler {
-    pub fn sample(&mut self, disks: bool, disk_activity: bool) -> Stats {
+    pub fn sample(&mut self, disks: bool, disk_activity: bool, gpu: bool) -> Stats {
         let (idle, total) = cpu_times();
         let (di, dt) = (idle.saturating_sub(self.cpu.0), total.saturating_sub(self.cpu.1));
         let first = self.cpu.1 == 0;
@@ -87,7 +92,13 @@ impl Sampler {
         } else {
             self.drives.clear();
         }
-        Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: list, down, up }
+        let (gpu_load, gpu_temp) = if gpu {
+            self.gpu.get_or_insert_with(crate::gpu::Gpu::new).read()
+        } else {
+            self.gpu = None;
+            (None, None)
+        };
+        Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, gpu: gpu_load, gpu_temp, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: list, down, up }
     }
 
     /// Partitions of one drive share its activity, as in Task Manager.
@@ -261,7 +272,7 @@ mod tests {
     fn sample_skips_disks_and_clears_drive_history_when_unused() {
         let mut s = Sampler::default();
         s.drives.insert(0, (10, 20));
-        let out = s.sample(false, false);
+        let out = s.sample(false, false, false);
         assert!(out.disks.is_empty());
         assert!(s.drives.is_empty());
     }

@@ -124,6 +124,8 @@ pub enum Slide {
     Brightness(isize),
     App(String),
     Seek,
+    SpotifySeek,
+    SpotifyVolume,
     Tint,
     IconSize,
 }
@@ -174,6 +176,7 @@ pub enum Act {
     ShowDesktop,
     CloseWindow(isize),
     Media(os::media::Cmd),
+    SpotifyLike(bool),
     Timer(i64),
     Focus,
     TimerPause,
@@ -373,6 +376,9 @@ pub struct State {
     pub track: Option<os::media::Track>,
     pub players: Vec<os::media::Player>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
+    pub spotify: Option<os::media::Track>,
+    pub spotify_cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
+    pub spotify_info: os::spotify::Info,
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
     pub mixer: bool,
@@ -385,6 +391,7 @@ pub struct State {
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
+    pub gpu: VecDeque<f32>,
     pub traffic: VecDeque<(f32, f32)>,
     pub top: Vec<os::stats::Process>,
 
@@ -463,6 +470,9 @@ impl State {
             track: None,
             players: vec![],
             cover: None,
+            spotify: None,
+            spotify_cover: None,
+            spotify_info: Default::default(),
             levels: Default::default(),
             sound: Default::default(),
             mixer: false,
@@ -474,6 +484,7 @@ impl State {
             in_use: Default::default(),
             stats: Default::default(),
             cpu: Default::default(),
+            gpu: Default::default(),
             traffic: Default::default(),
             top: vec![],
             notes: vec![],
@@ -658,6 +669,13 @@ impl State {
     }
     pub fn unread(&self) -> usize {
         self.notes.len()
+    }
+    pub fn spotify_volume(&self) -> Option<f32> {
+        if self.spotify_info.has_cli {
+            self.spotify_info.volume
+        } else {
+            self.sound.sessions.iter().find(|s| s.exe.to_ascii_lowercase().contains("spotify")).map(|s| s.volume).or(self.spotify_info.volume)
+        }
     }
 }
 

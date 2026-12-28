@@ -146,8 +146,18 @@ impl App {
                         (t.position, t.at, t.playing) = (t.now(), Instant::now(), !t.playing);
                         self.dirty |= topic::MEDIA;
                     }
+                } else if c == media::Cmd::SpotifyToggle {
+                    if let Some(t) = &mut self.st.spotify {
+                        (t.position, t.at, t.playing) = (t.now(), Instant::now(), !t.playing);
+                        self.dirty |= topic::MEDIA;
+                    }
                 }
                 let _ = self.to.media.send(c);
+            }
+            Act::SpotifyLike(want) => {
+                self.st.spotify_info.liked = Some(want);
+                self.dirty |= topic::MEDIA;
+                let _ = self.to.spotify.send(smooth_platform::spotify::Cmd::Like(want));
             }
             Act::Timer(s) => self.timer(s, false),
             Act::Focus => self.timer(self.st.cfg.home.focus_minutes * 60, true),

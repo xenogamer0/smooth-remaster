@@ -553,3 +553,6 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Graphics card = 그래픽 카드
+Save to Liked Songs = 좋아요 표시한 곡에 저장
+Remove from Liked Songs = 좋아요 표시한 곡에서 제거

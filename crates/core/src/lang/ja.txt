@@ -554,3 +554,6 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Graphics card = グラフィックスカード
+Save to Liked Songs = お気に入りの曲に保存
+Remove from Liked Songs = お気に入りの曲から削除

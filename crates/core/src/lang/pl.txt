@@ -551,3 +551,6 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Graphics card = Karta graficzna
+Save to Liked Songs = Zapisz w Polubionych utworach
+Remove from Liked Songs = Usuń z Polubionych utworów

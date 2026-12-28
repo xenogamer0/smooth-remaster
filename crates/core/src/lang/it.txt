@@ -551,3 +551,6 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Graphics card = Scheda video
+Save to Liked Songs = Salva nei Brani che ti piacciono
+Remove from Liked Songs = Rimuovi dai Brani che ti piacciono

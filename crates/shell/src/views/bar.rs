@@ -91,6 +91,13 @@ fn detail(st: &State, i: Island) -> String {
     match i {
         Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
         Island::Cpu => percent(s.cpu),
+        Island::Gpu => match (s.gpu, s.gpu_temp) {
+            (Some(v), Some(t)) => format!("{}, {}°", percent(v), t.round() as i32),
+            (Some(v), None) => percent(v),
+            (None, Some(t)) => format!("{}°", t.round() as i32),
+            (None, None) => String::new(),
+        },
+        Island::Spotify => st.spotify.as_ref().map_or_else(|| "Spotify".into(), |t| format!("{} – {}", t.title, t.artist)),
         Island::Disk => s.disks.first().map_or(String::new(), |d| match st.cfg.bar.disk {
             DiskShows::Free => format!("{}: {}", d.letter, tr("{} free").replace("{}", &bytes(d.free))),
             DiskShows::Activity => format!("{}: {}", d.letter, tr("{} active").replace("{}", &percent(d.busy))),
@@ -133,12 +140,17 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         }),
         Island::Memory => w("Memory"),
         Island::Cpu => w("Processor"),
+        Island::Gpu => w("Graphics card"),
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::Spotify => Some((
+            "Spotify".into(),
+            if st.spotify.is_some() { Act::Toggle(What::Widget(Island::Spotify)) } else { Act::Url("spotify:".into()) },
+        )),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Tray => None,
     }
@@ -216,14 +228,20 @@ pub fn net_glyph(st: &State) -> char {
         g::ETHERNET
     }
 }
-pub fn volume_glyph(st: &State) -> char {
-    let s = &st.sound;
-    match (s.volume * 100.0) as u32 {
-        _ if s.muted => g::MUTE,
+pub fn level_glyph(v: f32) -> char {
+    match (v.clamp(0.0, 1.0) * 100.0) as u32 {
         0 => g::VOLUME[0],
         1..=33 => g::VOLUME[1],
         34..=66 => g::VOLUME[2],
         _ => g::VOLUME[3],
+    }
+}
+pub fn volume_glyph(st: &State) -> char {
+    let s = &st.sound;
+    if s.muted {
+        g::MUTE
+    } else {
+        level_glyph(s.volume)
     }
 }
 pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
@@ -346,6 +364,24 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &h[h.len() - 30..], 1.6, load_color(&c, v), true);
             });
         }
+        Island::Gpu => {
+            let v = st.stats.gpu.unwrap_or(0.0);
+            f.icon(g::GPU, 15.0, c.dim);
+            f.gap(7.0);
+            f.sized(&percent(v), "88%", 13.0, 600, c.text);
+            if let Some(t) = st.stats.gpu_temp {
+                f.gap(5.0);
+                f.sized(&format!("{}°", t.round() as i32), "88°", 12.5, 400, c.dim);
+            }
+            f.gap(8.0);
+            f.add(52.0, |ui, r| {
+                let mut h: Vec<f32> = st.gpu.iter().copied().collect();
+                while h.len() < 30 {
+                    h.insert(0, 0.0);
+                }
+                ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &h[h.len() - 30..], 1.6, load_color(&c, v), true);
+            });
+        }
         Island::Disk => {
             let d = st.stats.disks.first().cloned().unwrap_or_default();
             match st.cfg.bar.disk {
@@ -438,6 +474,80 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
             });
             f.gap(5.0);
+            return;
+        }
+        Island::Spotify => {
+            let Some(t) = &st.spotify else {
+                f.icon(g::MUSIC, 15.0, c.accent);
+                f.gap(7.0);
+                f.text("Spotify", 13.0, 600, c.text);
+                f.gap(14.0);
+                return;
+            };
+            f.x = 5.0;
+            f.add(30.0, |ui, r| {
+                let r = r.center(30.0, 30.0);
+                match &st.spotify_cover {
+                    Some(k) => ui.p.image(&k.1, r, 8.0, 1.0),
+                    None => ui.picture(&IconRef::App(t.app.clone()), r),
+                }
+            });
+            f.gap(9.0);
+            let artist_text = if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist };
+            let w = f.sh.measure(&t.title, 12.5, 600, None).0.max(f.sh.measure(artist_text, 11.0, 400, None).0).ceil() + 2.0;
+            let shown = w.clamp(60.0, 160.0);
+            f.add(shown, |ui, r| {
+                let full = ui.p.measure(&t.title, 12.5, 600);
+                let title = rect(r.x, 4.0, r.w, 17.0);
+                let artist = rect(r.x, 20.0, r.w, 15.0);
+                let style = Ui::style(12.5, 600, c.text, Align::Left);
+                if full > r.w && st.cfg.look.marquee && st.look.animations {
+                    ui.out.marquee = Some((title, t.title.clone(), style));
+                } else {
+                    ui.p.text(&t.title, title, style);
+                }
+                ui.text(artist_text, artist, 11.0, 400, c.dim);
+            });
+            f.gap(6.0);
+            use smooth_platform::media::Cmd;
+            for (glyph, label, cmd, enabled) in [
+                (g::PREV, tr("Previous"), Cmd::SpotifyPrev, t.can_prev),
+                (if t.playing { g::PAUSE } else { g::PLAY }, if t.playing { tr("Pause") } else { tr("Play") }, Cmd::SpotifyToggle, true),
+                (g::NEXT, tr("Next"), Cmd::SpotifyNext, t.can_next),
+            ] {
+                f.add(26.0, |ui, r| {
+                    let b = r.center(26.0, 26.0);
+                    if enabled {
+                        ui.icon_button(b, glyph, label, Act::Media(cmd));
+                    } else {
+                        ui.p.icon(glyph, b, 14.0, c.faint);
+                    }
+                });
+            }
+            if st.spotify_info.has_cli {
+                let liked = st.spotify_info.liked == Some(true);
+                f.add(26.0, |ui, r| {
+                    let b = r.center(26.0, 26.0);
+                    ui.p.icon(if liked { g::HEART_FILL } else { g::HEART }, b, 14.0, if liked { c.accent } else { c.dim });
+                    ui.spot(b, if liked { tr("Remove from Liked Songs") } else { tr("Save to Liked Songs") }, 13.0, Act::SpotifyLike(!liked));
+                });
+            }
+            f.gap(4.0);
+            let vol = st.spotify_volume();
+            f.add(52.0, |ui, r| {
+                let v = vol.unwrap_or(0.0);
+                ui.p.icon(level_glyph(v), rect(r.x, r.y, 16.0, r.h), 13.0, if vol.is_some() { c.dim } else { c.faint });
+                let bar = rect(r.x + 18.0, r.cy() - 2.0, r.w - 18.0, 4.0);
+                ui.p.fill(bar, 2.0, c.track);
+                if vol.is_some() {
+                    ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(if v > 0.0 { 4.0 } else { 0.0 }), 4.0), 2.0, c.accent);
+                }
+                let s = ui.spot(r, tr("Volume"), 0.0, Act::Slide(Slide::SpotifyVolume));
+                s.role = Role::Slider;
+                s.glow = None;
+                s.value = v;
+            });
+            f.gap(10.0);
             return;
         }
         _ => {}

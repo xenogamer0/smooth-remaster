@@ -28,6 +28,8 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
         }
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
+            Island::Gpu => (340.0, PAD * 2.0 + 30.0 + 80.0),
+            Island::Spotify => (360.0, PAD * 2.0 + 30.0 + 148.0 + 12.0 + 42.0 + 10.0 + 22.0 + 36.0 + 12.0 + 34.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
@@ -89,6 +91,21 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.p.chart(r, &h, 2.0, load_color(&c, st.stats.cpu), true);
             top(ui, a, false);
         }
+        Island::Gpu => {
+            let v = st.stats.gpu.unwrap_or(0.0);
+            let temp = st.stats.gpu_temp.map(|t| format!("{}°C", t.round() as i32)).unwrap_or_default();
+            title(ui, &mut a, tr("Graphics card"), &temp);
+            let mut r = a.cut_top(80.0);
+            ui.card(r);
+            r = r.inset(14.0, 12.0);
+            ui.text(&percent(v), r.cut_left(86.0), 26.0, 600, c.text);
+            let mut h: Vec<f32> = st.gpu.iter().copied().collect();
+            while h.len() < 60 {
+                h.insert(0, 0.0);
+            }
+            ui.p.chart(r, &h, 2.0, load_color(&c, v), true);
+        }
+        Island::Spotify => spotify_widget(ui, a),
         Island::Network => {
             title(ui, &mut a, tr("Network"), if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name });
             let r = a.cut_top(138.0);
@@ -540,6 +557,39 @@ pub fn body(ui: &mut Ui, w: &What) {
             ui.spot(r, &name, 12.0, Act::Wallpaper(p.clone()));
         }
     }
+}
+
+fn spotify_widget(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    title(ui, &mut a, "Spotify", "");
+    let Some(t) = &st.spotify else {
+        ui.button(a.cut_top(36.0), Some(g::MUSIC), tr("Open"), Kind::Primary, Act::Url("spotify:".into()));
+        return;
+    };
+    let tint = st.spotify_cover.as_ref().and_then(|k| k.2).filter(|_| st.cfg.look.album_colour).unwrap_or(c.accent);
+    let cover = a.cut_top(148.0).center(148.0, 148.0);
+    super::home::album_cover(ui, cover, 16.0, st.spotify_cover.as_ref().map(|k| k.1.as_ref()), &t.app);
+    a.cut_top(12.0);
+    ui.center(&t.title, a.cut_top(22.0), 15.0, 600, c.text);
+    let artist = if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist };
+    ui.center(artist, a.cut_top(20.0), 12.5, 400, c.dim);
+    a.cut_top(10.0);
+    let line = a.cut_top(14.0);
+    a.cut_top(8.0);
+    let mut keys = a.cut_top(36.0);
+    if t.duration > 0.0 {
+        super::home::seek_bar(ui, line, &mut keys, t.now(), t.duration, t.can_seek, tint, Slide::SpotifySeek);
+    }
+    if st.spotify_info.has_cli {
+        let liked = st.spotify_info.liked == Some(true);
+        let heart = keys.cut_right(32.0).center(32.0, 32.0);
+        ui.p.icon(if liked { g::HEART_FILL } else { g::HEART }, heart, 15.0, if liked { c.accent } else { c.dim });
+        ui.spot(heart, if liked { tr("Remove from Liked Songs") } else { tr("Save to Liked Songs") }, 16.0, Act::SpotifyLike(!liked));
+    }
+    super::home::transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::SpotifyPrev), Some(Cmd::SpotifyToggle), t.can_next.then_some(Cmd::SpotifyNext));
+    a.cut_top(12.0);
+    let vol = st.spotify_volume().unwrap_or(0.0);
+    ui.slider(a.cut_top(34.0), vol, Some(level_glyph(vol)), tr("Volume"), Slide::SpotifyVolume);
 }
 
 #[cfg(test)]

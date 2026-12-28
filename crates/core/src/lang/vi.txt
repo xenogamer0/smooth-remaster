@@ -555,3 +555,6 @@ km/h = km/h
 10 s = 10 giây
 20 s = 20 giây
 Auto = Tự động
+Graphics card = Card đồ họa
+Save to Liked Songs = Lưu vào Bài hát đã thích
+Remove from Liked Songs = Xóa khỏi Bài hát đã thích

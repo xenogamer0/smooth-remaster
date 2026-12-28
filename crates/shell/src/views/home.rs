@@ -149,13 +149,7 @@ fn media(ui: &mut Ui, r: Rect) {
     ui.p.fill_gradient(r, 18.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
     let mut a = r.inset(12.0, 12.0);
     let cover = a.cut_left(92.0);
-    match &st.cover {
-        Some(k) => ui.p.image(&k.1, cover, 13.0, 1.0),
-        None => {
-            ui.p.fill(cover, 13.0, c.track);
-            ui.picture(&IconRef::App(t.app.clone()), cover.center(44.0, 44.0));
-        }
-    }
+    album_cover(ui, cover, 13.0, st.cover.as_ref().map(|k| k.1.as_ref()), &t.app);
     if let Some(act) = &open {
         let s = ui.spot(cover, tr("Open"), 13.0, act.clone());
         s.detail = t.title.clone();
@@ -176,26 +170,49 @@ fn media(ui: &mut Ui, r: Rect) {
         s.detail = t.title.clone();
     }
     let mut keys = a.cut_bottom(32.0);
-    let now = t.now();
     if t.duration > 0.0 {
-        let line = rect(a.x, a.y + 3.0, a.w, 14.0);
-        let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
-        let v = (now / t.duration) as f32;
-        ui.p.fill(bar, 2.0, c.track);
-        ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, tint);
-        if t.can_seek {
-            ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, tint.mix(c.text, 0.3));
-            let s = ui.spot(line, tr("Position"), 0.0, Act::Slide(Slide::Seek));
-            s.role = Role::Slider;
-            s.glow = None;
-            s.value = v;
-        }
-        let w = 56.0;
-        ui.text(&countdown(now as i64), keys.cut_left(w), 11.5, 400, c.dim);
-        ui.right(&countdown(t.duration as i64), keys.cut_right(w), 11.5, 400, c.dim);
+        seek_bar(ui, rect(a.x, a.y + 3.0, a.w, 14.0), &mut keys, t.now(), t.duration, t.can_seek, tint, Slide::Seek);
     }
     use smooth_platform::media::Cmd;
     transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
+}
+
+pub(super) fn album_cover(ui: &mut Ui, cover: Rect, radius: f32, bitmap: Option<&smooth_compose::Bitmap>, app: &str) {
+    match bitmap {
+        Some(b) => ui.p.image(b, cover, radius, 1.0),
+        None => {
+            ui.p.fill(cover, radius, ui.c.track);
+            let icon = (cover.w * 0.48).round().clamp(24.0, 56.0);
+            ui.picture(&IconRef::App(app.to_owned()), cover.center(icon, icon));
+        }
+    }
+}
+
+pub(super) fn seek_bar(
+    ui: &mut Ui,
+    line: Rect,
+    keys: &mut Rect,
+    now: f64,
+    duration: f64,
+    can_seek: bool,
+    tint: smooth_core::color::Color,
+    slide: Slide,
+) {
+    let c = ui.c;
+    let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
+    let v = (now / duration).clamp(0.0, 1.0) as f32;
+    ui.p.fill(bar, 2.0, c.track);
+    ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, tint);
+    if can_seek {
+        ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, tint.mix(c.text, 0.3));
+        let s = ui.spot(line, tr("Position"), 0.0, Act::Slide(slide));
+        s.role = Role::Slider;
+        s.glow = None;
+        s.value = v;
+    }
+    let w = 56.0;
+    ui.text(&countdown(now as i64), keys.cut_left(w), 11.5, 400, c.dim);
+    ui.right(&countdown(duration as i64), keys.cut_right(w), 11.5, 400, c.dim);
 }
 
 pub(super) fn transport_keys(
