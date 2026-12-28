@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
+use smooth_core::config::{Agents, Config, Edge, Island};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`
+/// `what out.png [light] [en|pl|ru|…] [scale=1.5] [width=2560] [wall=picture.jpg] [accent=#rrggbb]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -39,6 +39,7 @@ pub fn run(args: &[String]) -> Result<()> {
         let gfx = Gfx::new()?;
         gfx.shared.set_locale(smooth_core::i18n::tag());
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
+        let width: f32 = val("width").and_then(|s| s.parse().ok()).unwrap_or(1920.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
@@ -58,7 +59,7 @@ pub fn run(args: &[String]) -> Result<()> {
                 }
                 st
             };
-            return layers(&gfx, staged, icons, &dir, &names, scale);
+            return layers(&gfx, staged, icons, &dir, &names, scale, width);
         }
         let Some(list) = pick(&mut st, name) else {
             eprintln!("unknown view: {name}");
@@ -68,7 +69,7 @@ pub fn run(args: &[String]) -> Result<()> {
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
             gfx.shared.cut();
-            let (w, h, px) = paint(&gfx, &st, &list, scale)?;
+            let (w, h, px) = paint(&gfx, &st, &list, scale, width)?;
             let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
             for k in wanted {
                 let i = crate::icons::load(&k, None).map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -87,7 +88,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
-        "bar" => return Some(vec![]),
+        "bar" => {
+            (st.track, st.code) = (None, None);
+            return Some(vec![]);
+        }
         "home" => What::Home,
         "month" => {
             st.month = true;
@@ -285,7 +289,7 @@ fn copy(st: &mut State) {
 
 /// The parts of views, each in a file of its own and without the glass, for putting them together elsewhere.
 /// `layers.json` says where everything goes. A view can have a value: `pill-volume:0.4`, `search:timer 10`.
-fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::HashMap<String, Option<Rc<Bitmap>>>, dir: &std::path::Path, names: &[&String], scale: f32) -> Result<()> {
+fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::HashMap<String, Option<Rc<Bitmap>>>, dir: &std::path::Path, names: &[&String], scale: f32, width: f32) -> Result<()> {
     let _ = std::fs::create_dir_all(dir);
     let sh = &gfx.shared;
     let four = |r: Rect| serde_json::json!([r.x, r.y, r.w, r.h]);
@@ -313,7 +317,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
             }
             _ => {}
         }
-        let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+        let mut ctx = Ctx { apps: 10, monitor: 1, w: width, h: 1080.0 };
         let whole = list.is_empty();
         let parts: Vec<(What, Rect)> = if whole {
             layout::islands(&st, sh, &mut ctx, None).into_iter().map(|(i, r)| (What::Island(i), r)).collect()
@@ -449,11 +453,11 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     });
     out
 }
-fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u32, Vec<u8>)> {
+fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, width: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
-    let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+    let mut ctx = Ctx { apps: 10, monitor: 1, w: width, h: 1080.0 };
     let (w, h) = match list.first() {
-        None => (1920.0, 130.0),
+        None => (width, 130.0),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
             (s.0 + 80.0, s.1 + 80.0)
@@ -469,7 +473,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
             None => {
                 let all = layout::islands(st, sh, &mut ctx, None);
                 for (i, r) in all {
-                    let r = r.offset(0.0, h - ctx.h);
+                    let r = if st.cfg.bar.edge == Edge::Top { r } else { r.offset(0.0, h - ctx.h) };
                     let what = What::Island(i);
                     glass(p, st, r, views::radius(&what, r.h));
                     view(p, st, ctx, &what, r);
@@ -489,7 +493,6 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
 fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
-    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Gpu, Island::Memory, Island::Spotify, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk, Island::ShowDesktop];
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
@@ -572,7 +575,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         app: "MSEdge".into(),
         title: "Northern Lights".into(),
         artist: "The Quiet Hours".into(),
-        cover: Some(cover),
+        cover: Some(cover.clone()),
         playing: true,
         position: 83.0,
         duration: 214.0,
@@ -618,8 +621,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.gpu = (0..60).map(|i| 0.20 + 0.22 * (i as f32 * 0.28).cos().abs()).collect();
     st.spotify = Some(os::media::Track {
         app: "Spotify.exe".into(),
-        title: "Midnight City".into(),
-        artist: "M83".into(),
+        title: "Northern Lights".into(),
+        artist: "The Quiet Hours".into(),
         cover: None,
         playing: true,
         position: 94.0,
@@ -630,6 +633,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         can_seek: true,
         sources: 1,
     });
+    st.spotify_cover = Some((cover.clone(), Bitmap::new(96, 96, cover.bgra.clone()), tint));
     st.spotify_info = os::spotify::Info { has_cli: true, uri: Some("spotify:track:123".into()), liked: Some(true), volume: Some(0.65) };
     st.traffic = (0..60).map(|i| (6e5 + 5e5 * (i as f32 * 0.3).sin(), 1e5 + 8e4 * (i as f32 * 0.5).cos())).collect();
     st.top = [("explorer", 0.12, 900), ("notepad", 0.06, 420), ("regedit", 0.02, 300), ("write", 0.01, 210), ("hh", 0.01, 120), ("splwow64", 0.0, 80)]
@@ -679,7 +683,10 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let plan = |id: &str, name: &str, maker: &str, windows, ago| Plan { id: id.into(), name: name.into(), maker: maker.into(), windows, seen: utc - ago, spare: 0 };
     st.accounts = vec![
         plan("claude", "Claude", "Claude", vec![win("", 58.0, 7200, 18000), win("", 34.0, 4 * 86400, 7 * 86400)], 0),
-        plan("codex", "Codex", "Codex", vec![win("", 81.0, 9000, 18000), win("", 61.0, 2 * 86400, 7 * 86400)], 4000),
+        plan("codex", "Codex", "Codex", vec![win("", 81.0, 9000, 18000), win("", 61.0, 2 * 86400, 7 * 86400)], 0),
+        plan("antigravity", "Antigravity", "Antigravity", vec![win("", 27.0, 11000, 18000), win("", 12.0, 5 * 86400, 7 * 86400)], 0),
+        plan("muse", "Muse", "Muse", vec![win("", 36.0, 5400, 18000), win("", 22.0, 3 * 86400, 7 * 86400)], 0),
+        plan("grok", "Grok", "Grok", vec![win("", 9.0, 6 * 86400, 7 * 86400)], 0),
     ];
     st.found = crate::jobs::Found { t3: Some(2), claude: true, ..Default::default() };
     st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();

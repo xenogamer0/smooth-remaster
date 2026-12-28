@@ -81,10 +81,6 @@ pub enum Tick {
     Trim,
     /// The second click of a double click on a tray icon did not come.
     TrayClick,
-    /// The second click of a double click on a stats island did not come.
-    StatClick,
-    /// The second click of a double click on a disk chunk did not come.
-    DiskClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
 }
@@ -216,8 +212,6 @@ pub struct App {
     /// How many times in a row the screens could not be set up.
     failed: u32,
     pub tray_click: Option<(usize, Instant)>,
-    pub stat_click: Option<(Island, Instant)>,
-    pub disk_click: Option<(char, Instant)>,
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
     pub switch_all: Vec<isize>,
@@ -326,8 +320,6 @@ impl App {
             said: (String::new(), Instant::now()),
             failed: 0,
             tray_click: None,
-            stat_click: None,
-            disk_click: None,
             starting: vec![],
             switch_all: vec![],
             pasting: None,
@@ -727,19 +719,6 @@ impl App {
                 let ours = self.screens.iter().any(|s| s.input == wins::foreground());
                 if !ours && !self.soft && self.tray_menu.is_none() && self.panel().is_some_and(|p| matches!(p, What::Quick(_))) {
                     self.close(false);
-                }
-            }
-            Tick::StatClick => {
-                self.stat_click = None;
-            }
-            Tick::DiskClick => {
-                if let Some((letter, _)) = self.disk_click.take() {
-                    self.expect();
-                    self.close(false);
-                    let path = format!("{letter}:\\");
-                    util::thread("open", move || {
-                        util::open(&path);
-                    });
                 }
             }
             Tick::TrayMenu => self.tray_foreground(true),

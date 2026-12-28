@@ -142,10 +142,10 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
-        Island::Memory => Some((tr("Memory").into(), Act::StatClick(i))),
-        Island::Cpu => Some((tr("Processor").into(), Act::StatClick(i))),
-        Island::Gpu => Some((tr("Graphics card").into(), Act::StatClick(i))),
-        Island::Network => Some((tr("Network").into(), Act::StatClick(i))),
+        Island::Memory => w("Memory"),
+        Island::Cpu => w("Processor"),
+        Island::Gpu => w("Graphics card"),
+        Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
@@ -458,7 +458,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(8.0);
                 if let Some(ui) = &mut f.ui {
                     let label = if d.label.is_empty() { format!("{}:", d.letter) } else { format!("{}: {}", d.letter, d.label) };
-                    let s = ui.spot(rect(from, 4.0, f.x - from, f.h - 8.0), &label, 16.0, Act::DiskClick(d.letter));
+                    let s = ui.spot(rect(from, 4.0, f.x - from, f.h - 8.0), &label, 16.0, Act::OpenDisk(d.letter));
                     s.alt = Act::Open(What::Menu(Menu::Disk));
                     s.detail = match st.cfg.bar.disk {
                         DiskShows::Free => {

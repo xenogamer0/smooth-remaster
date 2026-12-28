@@ -136,13 +136,6 @@ pub fn uninstall() -> Done {
         }
     }
     set_autostart(false)?;
-    let _ = Command::new("schtasks.exe")
-        .args(["/delete", "/tn", smooth_platform::taskmgr::CLOSE_TASK, "/f"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW.0)
-        .status();
     let _ = std::fs::remove_file(shortcut());
     crate::update::clean_beside(&to);
     util::reg_delete_tree(HKEY_CURRENT_USER, REMOVE);
