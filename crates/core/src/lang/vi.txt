@@ -570,3 +570,5 @@ Both = Cả hai
 Weekly = Hàng tuần
 Reads your limits from Muse = Đọc giới hạn của bạn từ Muse
 Reads your limits from Grok = Đọc giới hạn của bạn từ Grok
+Size and font = Kích thước và phông chữ
+Show USB sticks when connected = Hiện ổ USB khi kết nối

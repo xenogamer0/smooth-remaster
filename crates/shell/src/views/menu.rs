@@ -102,6 +102,11 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             ]);
             v
         }
+        Menu::Disk => {
+            let mut v = vec![i(g::DISK, tr("Disks"), Act::Open(What::Widget(smooth_core::config::Island::Disk))), None];
+            v.extend(items(st, monitor, &Menu::Bar));
+            v
+        }
         Menu::Language => {
             let now = st.cfg.general.language.as_str();
             let line = |code: &str, label: &str| {

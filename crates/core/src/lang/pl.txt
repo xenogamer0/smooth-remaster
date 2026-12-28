@@ -566,3 +566,5 @@ Both = Oba
 Weekly = Tygodniowy
 Reads your limits from Muse = Odczytuje limity z Muse
 Reads your limits from Grok = Odczytuje limity z Groka
+Size and font = Rozmiar i czcionka
+Show USB sticks when connected = Pokazuj pamięci USB po podłączeniu

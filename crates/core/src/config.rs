@@ -254,6 +254,10 @@ pub struct Bar {
     pub middle_click_closes: bool,
     pub labels: bool,
     pub disk: DiskShows,
+    /// Drive letters shown on the disk island; empty shows only the Windows drive.
+    pub disks: Vec<String>,
+    /// Show removable drives automatically while connected.
+    pub usb: bool,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -414,6 +418,8 @@ impl Default for Bar {
             middle_click_closes: false,
             labels: true,
             disk: DiskShows::Free,
+            disks: vec![],
+            usb: true,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),

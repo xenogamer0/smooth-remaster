@@ -141,21 +141,20 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
-        Island::Memory => w("Memory"),
-        Island::Cpu => w("Processor"),
-        Island::Gpu => w("Graphics card"),
-        Island::Disk => w("Disks"),
-        Island::Network => w("Network"),
+        Island::Memory => Some((tr("Memory").into(), Act::StatClick(i))),
+        Island::Cpu => Some((tr("Processor").into(), Act::StatClick(i))),
+        Island::Gpu => Some((tr("Graphics card").into(), Act::StatClick(i))),
+        Island::Network => Some((tr("Network").into(), Act::StatClick(i))),
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::Spotify => Some((
             "Spotify".into(),
-            if st.spotify.is_some() { Act::Toggle(What::Widget(Island::Spotify)) } else { Act::Url("spotify:".into()) },
+            if st.spotify.is_some() { Act::Toggle(What::Widget(Island::Spotify)) } else { Act::Url(smooth_platform::spotify::open_target()) },
         )),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
-        Island::Status | Island::Apps | Island::Tray => None,
+        Island::Status | Island::Apps | Island::Tray | Island::Disk => None,
     }
 }
 
@@ -193,6 +192,26 @@ fn ai_tip(st: &State) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+pub(crate) fn windows_drive() -> char {
+    std::env::var("SystemDrive")
+        .ok()
+        .and_then(|s| s.chars().next())
+        .map(|c| c.to_ascii_uppercase())
+        .unwrap_or('C')
+}
+
+pub(crate) fn bar_shows_disk(bar: &smooth_core::config::Bar, d: &smooth_platform::stats::Disk, win: char) -> bool {
+    let letter = d.letter.to_ascii_uppercase();
+    if d.removable && bar.usb {
+        return true;
+    }
+    if bar.disks.is_empty() {
+        !d.removable && letter == win
+    } else {
+        bar.disks.iter().any(|s| s.chars().next().is_some_and(|c| c.to_ascii_uppercase() == letter))
+    }
 }
 
 pub fn percent(v: f32) -> String {
@@ -432,22 +451,49 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             });
         }
         Island::Disk => {
-            let d = st.stats.disks.first().cloned().unwrap_or_default();
-            match st.cfg.bar.disk {
-                DiskShows::Free => {
-                    let v = if d.total > 0 { 1.0 - d.free as f32 / d.total as f32 } else { 0.0 };
-                    gauge(f, v, g::DISK);
-                    f.gap(8.0);
-                    f.text(&bytes(d.free), 13.0, 600, c.text);
-                    f.gap(5.0);
-                    f.text(tr("free"), 12.5, 400, c.dim);
+            let win = windows_drive();
+            let shown: Vec<_> = st.stats.disks.iter().filter(|d| bar_shows_disk(&st.cfg.bar, d, win)).collect();
+            if shown.is_empty() {
+                let from = 0.0;
+                f.icon(g::DISK, 15.0, c.dim);
+                f.gap(10.0);
+                if let Some(ui) = &mut f.ui {
+                    let s = ui.spot(rect(from, 4.0, f.x - from, f.h - 8.0), tr("Disks"), 16.0, Act::Toggle(What::Widget(Island::Disk)));
+                    s.alt = Act::Open(What::Menu(Menu::Disk));
                 }
-                DiskShows::Activity => {
-                    gauge(f, d.busy, g::DISK);
-                    f.gap(8.0);
-                    f.sized(&percent(d.busy), "88%", 13.0, 600, c.text);
+                return;
+            }
+            f.x = 6.0;
+            for d in shown {
+                let from = f.x;
+                f.gap(8.0);
+                f.text(&format!("{}:", d.letter), 12.5, 600, c.dim);
+                f.gap(5.0);
+                match st.cfg.bar.disk {
+                    DiskShows::Free => {
+                        let v = if d.total > 0 { 1.0 - d.free as f32 / d.total as f32 } else { 0.0 };
+                        gauge(f, v, g::DISK);
+                        f.gap(6.0);
+                        f.text(&bytes(d.free), 13.0, 600, c.text);
+                    }
+                    DiskShows::Activity => {
+                        gauge(f, d.busy, g::DISK);
+                        f.gap(6.0);
+                        f.sized(&percent(d.busy), "88%", 13.0, 600, c.text);
+                    }
+                }
+                f.gap(8.0);
+                if let Some(ui) = &mut f.ui {
+                    let label = if d.label.is_empty() { format!("{}:", d.letter) } else { format!("{}: {}", d.letter, d.label) };
+                    let s = ui.spot(rect(from, 4.0, f.x - from, f.h - 8.0), &label, 16.0, Act::DiskClick(d.letter));
+                    s.alt = Act::Open(What::Menu(Menu::Disk));
+                    s.detail = match st.cfg.bar.disk {
+                        DiskShows::Free => format!("{}: {}", d.letter, tr("{} free").replace("{}", &bytes(d.free))),
+                        DiskShows::Activity => format!("{}: {}", d.letter, tr("{} active").replace("{}", &percent(d.busy))),
+                    };
                 }
             }
+            f.gap(6.0);
         }
         Island::Network => {
             for (glyph, v) in [('↓', st.stats.down), ('↑', st.stats.up)] {

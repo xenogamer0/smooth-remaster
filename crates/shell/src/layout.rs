@@ -26,7 +26,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let has_apps = items.iter().any(|i| i.kind == Island::Apps);
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
-        let (least, room) = (if has_apps { 10.0 + bar::SLOT } else { 0.0 }, ctx.w - MARGIN * 2.0 - others);
+        // Without the apps, the gap after the last island is not needed.
+        let (least, room) = (if has_apps { 10.0 + bar::SLOT } else { -GAP }, ctx.w - MARGIN * 2.0 - others);
         ctx.apps = if has_apps { fit_apps(n, bar::SLOT, least, room) } else { 0 };
         if (!has_apps || ctx.apps >= n.min(4)) && room >= least {
             break;

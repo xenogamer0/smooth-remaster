@@ -21,7 +21,7 @@ pub fn elsewhere(query: &str, max: usize) -> Vec<Hit> {
     let Some((home, names)) = home().zip(names(query)) else { return vec![] };
     let filter = format!("{names} AND NOT System.ItemPathDisplay:~<\"{home}\\\"");
     let mut out = vec![];
-    for disk in crate::stats::fixed() {
+    for disk in crate::stats::disks().into_iter().filter(|d| !d.removable).map(|d| d.letter) {
         if out.len() < max {
             out.extend(find(&format!("{disk}:\\"), &filter, max - out.len()).unwrap_or_default());
         }

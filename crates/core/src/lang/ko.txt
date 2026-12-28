@@ -568,3 +568,5 @@ Both = 둘 다
 Weekly = 주간
 Reads your limits from Muse = Muse에서 한도를 읽어옵니다
 Reads your limits from Grok = Grok에서 한도를 읽어옵니다
+Size and font = 크기 및 글꼴
+Show USB sticks when connected = 연결 시 USB 드라이브 표시

@@ -569,3 +569,5 @@ Both = 两者
 Weekly = 每周
 Reads your limits from Muse = 从 Muse 读取你的用量限额
 Reads your limits from Grok = 从 Grok 读取你的用量限额
+Size and font = 大小和字体
+Show USB sticks when connected = 连接时显示 U 盘

@@ -569,3 +569,5 @@ Both = 両方
 Weekly = 週間
 Reads your limits from Muse = Museから制限を読み取ります
 Reads your limits from Grok = Grokから制限を読み取ります
+Size and font = サイズとフォント
+Show USB sticks when connected = USBメモリの接続時に表示する

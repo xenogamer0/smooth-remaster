@@ -569,3 +569,5 @@ Both = İkisi de
 Weekly = Haftalık
 Reads your limits from Muse = Muse'dan limitlerinizi okur
 Reads your limits from Grok = Grok'tan limitlerinizi okur
+Size and font = Boyut ve yazı tipi
+Show USB sticks when connected = Bağlandığında USB bellekleri göster

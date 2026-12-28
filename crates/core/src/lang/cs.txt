@@ -567,3 +567,5 @@ Both = Obojí
 Weekly = Týdenní
 Reads your limits from Muse = Čte vaše limity z Muse
 Reads your limits from Grok = Čte vaše limity z Groku
+Size and font = Velikost a písmo
+Show USB sticks when connected = Zobrazovat USB disky po připojení

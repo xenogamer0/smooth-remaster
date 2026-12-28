@@ -567,3 +567,5 @@ Both = Les deux
 Weekly = Hebdomadaire
 Reads your limits from Muse = Lit vos limites depuis Muse
 Reads your limits from Grok = Lit vos limites depuis Grok
+Size and font = Taille et police
+Show USB sticks when connected = Afficher les clés USB une fois branchées

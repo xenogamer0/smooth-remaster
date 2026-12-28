@@ -65,6 +65,7 @@ pub enum Menu {
     Uninstall(String),
     File(String),
     Bar,
+    Disk,
     Power,
     /// The languages to choose from.
     Language,
@@ -220,6 +221,8 @@ pub enum Act {
     Plan(u128),
     Tray(usize),
     TrayMenu(usize),
+    StatClick(Island),
+    DiskClick(char),
     Wallpaper(String),
     ScreenDay(i64),
     Url(String),

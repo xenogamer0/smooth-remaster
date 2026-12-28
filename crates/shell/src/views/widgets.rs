@@ -563,7 +563,7 @@ fn spotify_widget(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     title(ui, &mut a, "Spotify", "");
     let Some(t) = &st.spotify else {
-        ui.button(a.cut_top(36.0), Some(g::MUSIC), tr("Open"), Kind::Primary, Act::Url("spotify:".into()));
+        ui.button(a.cut_top(36.0), Some(g::MUSIC), tr("Open"), Kind::Primary, Act::Url(smooth_platform::spotify::open_target()));
         return;
     };
     let tint = st.spotify_cover.as_ref().and_then(|k| k.2).filter(|_| st.cfg.look.album_colour).unwrap_or(c.accent);

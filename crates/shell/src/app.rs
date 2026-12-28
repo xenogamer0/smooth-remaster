@@ -81,6 +81,10 @@ pub enum Tick {
     Trim,
     /// The second click of a double click on a tray icon did not come.
     TrayClick,
+    /// The second click of a double click on a stats island did not come.
+    StatClick,
+    /// The second click of a double click on a disk chunk did not come.
+    DiskClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
 }
@@ -212,6 +216,8 @@ pub struct App {
     /// How many times in a row the screens could not be set up.
     failed: u32,
     pub tray_click: Option<(usize, Instant)>,
+    pub stat_click: Option<(Island, Instant)>,
+    pub disk_click: Option<(char, Instant)>,
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
     pub switch_all: Vec<isize>,
@@ -320,6 +326,8 @@ impl App {
             said: (String::new(), Instant::now()),
             failed: 0,
             tray_click: None,
+            stat_click: None,
+            disk_click: None,
             starting: vec![],
             switch_all: vec![],
             pasting: None,
@@ -496,7 +504,8 @@ impl App {
             _ => None,
         };
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Gpu | Island::Disk | Island::Network);
-        let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
+        let disk_settings = matches!(self.panel(), Some(What::Settings(Page::Bar))) && self.st.cfg.bar.order.contains(&Island::Disk);
+        let stats = widget.is_some_and(|i| measured(&i)) || disk_settings || bar && self.st.cfg.bar.order.iter().any(measured);
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
             self.after(
@@ -570,8 +579,9 @@ impl App {
                 };
                 let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
                 let disk_bar = bar && self.st.cfg.bar.order.contains(&Island::Disk);
+                let disk_settings = matches!(self.panel(), Some(What::Settings(Page::Bar))) && self.st.cfg.bar.order.contains(&Island::Disk);
                 let ask = StatsAsk {
-                    disks: widget == Some(Island::Disk) || disk_bar,
+                    disks: widget == Some(Island::Disk) || disk_bar || disk_settings,
                     disk_activity: widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
                     gpu: widget == Some(Island::Gpu) || bar && self.st.cfg.bar.order.contains(&Island::Gpu),
                     top: match widget {
@@ -717,6 +727,19 @@ impl App {
                 let ours = self.screens.iter().any(|s| s.input == wins::foreground());
                 if !ours && !self.soft && self.tray_menu.is_none() && self.panel().is_some_and(|p| matches!(p, What::Quick(_))) {
                     self.close(false);
+                }
+            }
+            Tick::StatClick => {
+                self.stat_click = None;
+            }
+            Tick::DiskClick => {
+                if let Some((letter, _)) = self.disk_click.take() {
+                    self.expect();
+                    self.close(false);
+                    let path = format!("{letter}:\\");
+                    util::thread("open", move || {
+                        util::open(&path);
+                    });
                 }
             }
             Tick::TrayMenu => self.tray_foreground(true),
@@ -1780,12 +1803,15 @@ impl App {
             What::Widget(Island::Spotify) => {
                 let _ = self.to.spotify.send(os::spotify::Cmd::Refresh);
             }
-            What::Settings(_) => {
+            What::Settings(p) => {
                 let c = &self.st.cfg;
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();
+                if *p == Page::Bar && self.st.cfg.bar.order.contains(&smooth_core::config::Island::Disk) {
+                    self.later(Tick::Stats, 0);
+                }
                 self.st.claude_ready = crate::install::claude_ready();
             }
             _ => {}

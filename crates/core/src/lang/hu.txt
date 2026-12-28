@@ -567,3 +567,5 @@ Both = Mindkettő
 Weekly = Heti
 Reads your limits from Muse = Beolvassa a korlátokat a Muse-ból
 Reads your limits from Grok = Beolvassa a korlátokat a Grokból
+Size and font = Méret és betűtípus
+Show USB sticks when connected = USB-meghajtók megjelenítése csatlakoztatáskor

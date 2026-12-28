@@ -5,6 +5,7 @@ use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::NetworkManagement::IpHelper::*;
 use windows::Win32::Storage::FileSystem::*;
+use windows::Win32::System::Diagnostics::Debug::{SetThreadErrorMode, SEM_FAILCRITICALERRORS, THREAD_ERROR_MODE};
 use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::Ioctl::*;
 use windows::Win32::System::ProcessStatus::*;
@@ -20,6 +21,7 @@ pub struct Disk {
     pub total: u64,
     /// How much of the time the drive it is on was at work, 0–1.
     pub busy: f32,
+    pub removable: bool,
 }
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Stats {
@@ -222,25 +224,34 @@ fn drive_times(n: u32) -> Option<(i64, i64)> {
     ask::<DISK_PERFORMANCE>(&format!(r"\\.\PhysicalDrive{n}"), IOCTL_DISK_PERFORMANCE).map(|p| (p.IdleTime, p.QueryTime))
 }
 
-/// The letters of the disks that are built in, or behave like it.
-pub(crate) fn fixed() -> Vec<char> {
-    const FIXED: u32 = 3;
-    let mask = unsafe { GetLogicalDrives() };
-    let letters = (0..26u32).filter(|i| mask & (1 << i) != 0).map(|i| (b'A' + i as u8) as char);
-    letters.filter(|l| unsafe { GetDriveTypeW(&HSTRING::from(format!("{l}:\\"))) == FIXED }).collect()
-}
 pub fn disks() -> Vec<Disk> {
-    fixed()
-        .into_iter()
+    const REMOVABLE: u32 = 2;
+    const FIXED: u32 = 3;
+    let mut prev = THREAD_ERROR_MODE(0);
+    let changed = unsafe { SetThreadErrorMode(SEM_FAILCRITICALERRORS, Some(&mut prev)).is_ok() };
+    let mask = unsafe { GetLogicalDrives() };
+    let out = (0..26u32)
+        .filter(|i| mask & (1 << i) != 0)
+        .map(|i| (b'A' + i as u8) as char)
         .filter_map(|letter| unsafe {
             let root = HSTRING::from(format!("{letter}:\\"));
+            let kind = GetDriveTypeW(&root);
+            if kind != FIXED && kind != REMOVABLE {
+                return None;
+            }
             let (mut free, mut total) = (0u64, 0u64);
             GetDiskFreeSpaceExW(&root, Some(&mut free), Some(&mut total), None).ok()?;
             let mut b = [0u16; 64];
             let _ = GetVolumeInformationW(&root, Some(&mut b), None, None, None, None);
-            (total > 0).then(|| Disk { letter, label: crate::util::text(&b), free, total, busy: 0.0 })
+            (total > 0).then(|| Disk { letter, label: crate::util::text(&b), free, total, busy: 0.0, removable: kind == REMOVABLE })
         })
-        .collect()
+        .collect();
+    if changed {
+        unsafe {
+            let _ = SetThreadErrorMode(prev, None);
+        }
+    }
+    out
 }
 
 #[cfg(test)]

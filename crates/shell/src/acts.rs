@@ -350,6 +350,49 @@ impl App {
                 self.tray_icon(i, at, if again { tray::Click::Double } else { tray::Click::Left });
             }
             Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
+            Act::StatClick(i) => {
+                use smooth_core::config::Island as I;
+                use smooth_platform::taskmgr;
+                let again = self.stat_click.take().is_some_and(|(k, t)| k == i && t.elapsed() < tray::double_click_time());
+                if again {
+                    self.cancel(Tick::StatClick);
+                    self.close(false);
+                    let col = match i {
+                        I::Cpu => Some(taskmgr::Col::Cpu),
+                        I::Memory => Some(taskmgr::Col::Memory),
+                        I::Disk => Some(taskmgr::Col::Disk),
+                        I::Network => Some(taskmgr::Col::Network),
+                        I::Gpu => Some(taskmgr::Col::Gpu),
+                        _ => None,
+                    };
+                    if let Some(col) = col {
+                        self.expect();
+                        util::thread("taskmgr", move || taskmgr::open(col));
+                    }
+                } else {
+                    self.stat_click = Some((i, Instant::now()));
+                    self.later(Tick::StatClick, tray::double_click_time().as_millis() as u64);
+                    if self.is_open(&What::Widget(i), at.monitor) && !self.soft {
+                        self.close(true);
+                    } else {
+                        let from = self.st.cfg.bar.floating_panels.then_some(at.from);
+                        self.open(What::Widget(i), Some(at.monitor), from);
+                    }
+                }
+            }
+            Act::DiskClick(letter) => {
+                let again = self.disk_click.take().is_some_and(|(k, t)| k == letter && t.elapsed() < tray::double_click_time());
+                if again {
+                    self.cancel(Tick::DiskClick);
+                    self.close(false);
+                    self.expect();
+                    util::thread("taskmgr", || smooth_platform::taskmgr::open(smooth_platform::taskmgr::Col::Disk));
+                } else {
+                    self.disk_click = Some((letter, Instant::now()));
+                    // Half of what Windows allows: quick to open, and two clicks in a row still count as one.
+                    self.later(Tick::DiskClick, tray::double_click_time().as_millis() as u64 / 2);
+                }
+            }
 
             Act::Wallpaper(p) => util::thread("set wallpaper", move || {
                 wallpaper::set(&p);
