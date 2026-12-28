@@ -572,3 +572,6 @@ Reads your limits from Muse = Lê os seus limites do Muse
 Reads your limits from Grok = Lê os seus limites do Grok
 Size and font = Tamanho e fonte
 Show USB sticks when connected = Mostrar pendrives ao conectar
+Sign in: run {} in a terminal = Entre: execute {} no terminal
+No answer yet = Sem resposta ainda
+Not installed = Não instalado

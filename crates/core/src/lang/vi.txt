@@ -572,3 +572,6 @@ Reads your limits from Muse = Đọc giới hạn của bạn từ Muse
 Reads your limits from Grok = Đọc giới hạn của bạn từ Grok
 Size and font = Kích thước và phông chữ
 Show USB sticks when connected = Hiện ổ USB khi kết nối
+Sign in: run {} in a terminal = Đăng nhập: chạy {} trong terminal
+No answer yet = Chưa có phản hồi
+Not installed = Chưa cài đặt

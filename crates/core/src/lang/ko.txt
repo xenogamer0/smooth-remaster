@@ -570,3 +570,6 @@ Reads your limits from Muse = Muse에서 한도를 읽어옵니다
 Reads your limits from Grok = Grok에서 한도를 읽어옵니다
 Size and font = 크기 및 글꼴
 Show USB sticks when connected = 연결 시 USB 드라이브 표시
+Sign in: run {} in a terminal = 로그인: 터미널에서 {} 실행
+No answer yet = 아직 응답 없음
+Not installed = 설치되지 않음

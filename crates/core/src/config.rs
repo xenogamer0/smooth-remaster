@@ -406,7 +406,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Top,
-            order: vec![Ai, Memory, Cpu, Pill, Status],
+            order: vec![Ai, Network, Disk, Pill, Cpu, Gpu, Memory, Spotify, Status],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: true,
@@ -473,7 +473,7 @@ impl Default for Ai {
             number: Number::Fullest,
             numbers: BTreeMap::new(),
             count: Count::Left,
-            detail: Detail::Rings,
+            detail: Detail::Names,
             warn: true,
             accounts: BTreeMap::new(),
         }

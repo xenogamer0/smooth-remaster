@@ -1,9 +1,19 @@
 //! Open Windows Task Manager sorted by a chosen resource column.
+use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
-use windows::Win32::Foundation::CloseHandle;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use windows::core::{w, HSTRING, PCWSTR};
+use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
 use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
 use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
-use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::System::Threading::{GetCurrentProcessId, GetExitCodeProcess, WaitForSingleObject, CREATE_NO_WINDOW};
+use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+
+pub const CLOSE_TASK: &str = "Smooth Remaster - Close Task Manager";
 
 const FLAG_HIDDEN: u32 = 0x0100_0000;
 const FLAG_SORTED: u32 = 0x0200_0000;
@@ -84,24 +94,136 @@ fn settings_path() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|b| PathBuf::from(b).join(r"Microsoft\Windows\TaskManager\settings.json"))
 }
 
-pub fn open(col: Col) {
-    if is_running() {
-        crate::util::run("taskmgr.exe", "", false);
-        return;
+fn run_hidden(exe: &str, args: &[&str], timeout_ms: u64) -> bool {
+    let Ok(mut child) = Command::new(exe)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .spawn()
+    else {
+        return false;
+    };
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if start.elapsed().as_millis() as u64 >= timeout_ms => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(_) => return false,
+        }
     }
-    if let Some(path) = settings_path() {
-        if let Ok(raw) = std::fs::read_to_string(&path) {
-            if let Some(updated) = sort_json(&raw, col.id()) {
-                let tmp = path.with_extension("json.tmp");
-                if std::fs::write(&tmp, updated).is_ok() {
-                    if std::fs::rename(&tmp, &path).is_err() {
+}
+
+fn create_close_task() -> bool {
+    let params = HSTRING::from(concat!(
+        "-NoProfile -Command \"Register-ScheduledTask -Force -TaskName 'Smooth Remaster - Close Task Manager' ",
+        "-Action (New-ScheduledTaskAction -Execute ($env:SystemRoot+'\\System32\\taskkill.exe') -Argument '/IM Taskmgr.exe') ",
+        "-Principal (New-ScheduledTaskPrincipal -UserId ([System.Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Highest) ",
+        "-Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Hidden)\""
+    ));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS,
+        lpVerb: w!("runas"),
+        lpFile: w!("powershell.exe"),
+        lpParameters: PCWSTR(params.as_ptr()),
+        nShow: SW_HIDE.0,
+        ..Default::default()
+    };
+    unsafe {
+        if ShellExecuteExW(&mut info).is_err() || info.hProcess.is_invalid() {
+            return false;
+        }
+        let wait = WaitForSingleObject(info.hProcess, 60_000);
+        let mut code = 1u32;
+        let ok = wait == WAIT_OBJECT_0 && GetExitCodeProcess(info.hProcess, &mut code).is_ok() && code == 0;
+        let _ = CloseHandle(info.hProcess);
+        ok
+    }
+}
+
+fn close() -> bool {
+    static DECLINED: AtomicBool = AtomicBool::new(false);
+    if DECLINED.load(Ordering::Relaxed) {
+        return false;
+    }
+    if !run_hidden("schtasks.exe", &["/run", "/tn", CLOSE_TASK], 5000) {
+        if !create_close_task() {
+            DECLINED.store(true, Ordering::Relaxed);
+            return false;
+        }
+        if !run_hidden("schtasks.exe", &["/run", "/tn", CLOSE_TASK], 5000) {
+            return false;
+        }
+    }
+    let start = Instant::now();
+    while is_running() {
+        if start.elapsed() >= Duration::from_secs(5) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    true
+}
+
+fn run_one(col: Col) {
+    let still_open = is_running() && !close();
+    if !still_open {
+        if let Some(path) = settings_path() {
+            if let Ok(raw) = std::fs::read_to_string(&path) {
+                if let Some(updated) = sort_json(&raw, col.id()) {
+                    let tmp = path.with_extension("json.tmp");
+                    if std::fs::write(&tmp, updated).is_ok() && std::fs::rename(&tmp, &path).is_err() {
                         let _ = std::fs::remove_file(&tmp);
                     }
                 }
             }
         }
     }
-    crate::util::run("taskmgr.exe", "/0", false);
+    crate::util::run("taskmgr.exe", if still_open { "" } else { "/0" }, false);
+}
+
+struct Queue {
+    next: Option<Col>,
+    running: bool,
+}
+
+fn enqueue(q: &Mutex<Queue>, col: Col) -> bool {
+    let mut q = q.lock().unwrap();
+    q.next = Some(col);
+    if q.running {
+        false
+    } else {
+        q.running = true;
+        true
+    }
+}
+
+fn dequeue(q: &Mutex<Queue>) -> Option<Col> {
+    let mut q = q.lock().unwrap();
+    match q.next.take() {
+        Some(col) => Some(col),
+        None => {
+            q.running = false;
+            None
+        }
+    }
+}
+
+pub fn open(col: Col) {
+    static QUEUE: Mutex<Queue> = Mutex::new(Queue { next: None, running: false });
+    if !enqueue(&QUEUE, col) {
+        return;
+    }
+    while let Some(col) = dequeue(&QUEUE) {
+        run_one(col);
+    }
 }
 
 #[cfg(test)]
@@ -131,5 +253,21 @@ mod tests {
     fn sort_json_rejects_missing_column_and_invalid_json() {
         assert_eq!(sort_json(SAMPLE, "TmColMissing"), None);
         assert_eq!(sort_json("{broken", "TmColCPUPercent"), None);
+    }
+
+    #[test]
+    fn last_request_wins_in_queue() {
+        let q = Mutex::new(Queue { next: None, running: false });
+        assert!(enqueue(&q, Col::Cpu));
+        assert!(!enqueue(&q, Col::Memory));
+        assert!(!enqueue(&q, Col::Gpu));
+        assert_eq!(dequeue(&q), Some(Col::Cpu));
+        assert!(!enqueue(&q, Col::Disk));
+        assert!(!enqueue(&q, Col::Network));
+        assert_eq!(dequeue(&q), Some(Col::Network));
+        assert_eq!(dequeue(&q), None);
+        assert!(enqueue(&q, Col::Memory));
+        assert_eq!(dequeue(&q), Some(Col::Memory));
+        assert_eq!(dequeue(&q), None);
     }
 }

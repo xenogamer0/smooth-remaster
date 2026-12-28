@@ -571,3 +571,6 @@ Reads your limits from Muse = Muse'dan limitlerinizi okur
 Reads your limits from Grok = Grok'tan limitlerinizi okur
 Size and font = Boyut ve yazı tipi
 Show USB sticks when connected = Bağlandığında USB bellekleri göster
+Sign in: run {} in a terminal = Giriş yapın: terminalde {} çalıştırın
+No answer yet = Henüz yanıt yok
+Not installed = Yüklü değil

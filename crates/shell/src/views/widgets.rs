@@ -5,7 +5,7 @@ use crate::ui::*;
 use smooth_core::config::{Count, Island, Seat};
 use smooth_core::date::{Date, DAY};
 use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
-use smooth_core::usage::{seats, Plan, Window};
+use smooth_core::usage::{seats, Gap, Missing, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Button, Cmd, Player};
 use smooth_platform::wins::Win;
@@ -32,7 +32,10 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Spotify => (360.0, PAD * 2.0 + 30.0 + 148.0 + 12.0 + 42.0 + 10.0 + 22.0 + 36.0 + 12.0 + 34.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
-            Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
+            Island::Ai => {
+                let empty = plans(st).next().is_none() && st.found.missing.is_empty();
+                (404.0, (PAD * 2.0 + 34.0 + if empty { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0))
+            }
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
@@ -293,8 +296,13 @@ fn plan_height(p: &Plan, now: i64) -> f32 {
     let lines = trouble(p, now).is_some() as u8 + (p.spare > 0) as u8;
     26.0 + HEAD + p.windows.len() as f32 * LIMIT + lines as f32 * LINE + 10.0
 }
+fn gap_height() -> f32 {
+    26.0 + HEAD + LINE + 10.0
+}
 fn plans_height(st: &State) -> f32 {
-    plans(st).map(|p| plan_height(p, utc(st))).sum()
+    let p: f32 = plans(st).map(|p| plan_height(p, utc(st))).sum();
+    let m: f32 = st.found.missing.len() as f32 * gap_height();
+    p + m
 }
 
 fn limits(ui: &mut Ui, mut a: Rect) {
@@ -306,7 +314,7 @@ fn limits(ui: &mut Ui, mut a: Rect) {
     title(ui, &mut a, tr("AI limits"), "");
     ui.icon_button(gear, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Ai)));
     a.cut_top(4.0);
-    if plans(st).next().is_none() {
+    if plans(st).next().is_none() && st.found.missing.is_empty() {
         let foot = a.cut_bottom(36.0);
         ui.empty(a, g::BOLT, tr("No numbers yet"), tr("Choose where they should come from"));
         ui.button(foot, None, tr("Choose sources"), Kind::Normal, Act::Open(What::Settings(Page::Ai)));
@@ -371,6 +379,28 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     if p.spare > 0 {
         ui.text(&plural(p.spare as u64, "reset left to use", "resets left to use"), q.cut_top(LINE), 12.0, 400, c.dim);
     }
+}
+fn gap_card(ui: &mut Ui, r: Rect, g: &Gap) {
+    let (st, c) = (ui.st, ui.c);
+    ui.card(r);
+    let mut q = r.inset(15.0, 13.0);
+    let mut h = q.cut_top(HEAD).inset(0.0, 1.0);
+    h.h = 22.0;
+    let app = st.apps.iter().find(|a| a.name.eq_ignore_ascii_case(g.name)).or_else(|| st.apps.iter().find(|a| a.name.starts_with(g.name)));
+    let icon = h.cut_left(22.0);
+    match app {
+        Some(a) => ui.picture(&IconRef::App(a.id.clone()), icon),
+        None => letter(ui.p, &c, g.name, icon),
+    }
+    h.cut_left(9.0);
+    ui.text(g.name, h, 14.0, 600, c.text);
+    let msg = match g.state {
+        Missing::SignIn => tr("Sign in: run {} in a terminal").replace("{}", g.login),
+        Missing::NoAnswer => tr("No answer yet").into(),
+        Missing::NotInstalled => tr("Not installed").into(),
+    };
+    let color = if g.state == Missing::SignIn { c.warn } else { c.dim };
+    ui.text(&msg, q.cut_top(LINE), 12.0, 400, color);
 }
 
 fn github(ui: &mut Ui, mut a: Rect) {
@@ -540,6 +570,10 @@ pub fn body(ui: &mut Ui, w: &What) {
         for p in &all {
             let r = a.cut_top(plan_height(p, utc(st)));
             plan(ui, rect(r.x, r.y, r.w, r.h - 10.0), p);
+        }
+        for g in &st.found.missing {
+            let r = a.cut_top(gap_height());
+            gap_card(ui, rect(r.x, r.y, r.w, r.h - 10.0), g);
         }
         return;
     }

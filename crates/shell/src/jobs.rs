@@ -7,7 +7,7 @@ use smooth_core::i18n::tr;
 use smooth_core::ics::{self, Event};
 use smooth_core::removal::Remove;
 use smooth_core::stash::{is_shot, Picture, StashKind};
-use smooth_core::usage::{self, Plan};
+use smooth_core::usage::{self, Missing, Plan};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use smooth_platform::util::{data_dir, hwnd, thread, to_local};
@@ -391,6 +391,8 @@ pub struct Found {
     pub claude: bool,
     /// Accounts in each source of one's own.
     pub own: Vec<usize>,
+    /// Enabled AI services with no readings yet.
+    pub missing: Vec<smooth_core::usage::Gap>,
 }
 
 /// Where T3 Code keeps the state of its providers, one file for each.
@@ -434,7 +436,7 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { codex_since, t3: files.map(|_| t3.len()), claude, own: vec![] };
+        let mut found = Found { codex_since, t3: files.map(|_| t3.len()), claude, own: vec![], missing: vec![] };
         if cfg.t3 {
             all.extend(t3);
         }
@@ -459,6 +461,7 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         });
         // A slow custom source may have kept this worker alive across an account switch.
         if home.as_ref().and_then(|p| age(&p.join("auth.json"))) == codex_since {
+            found.missing = usage::missing(&cfg, &all, &live_states(&cfg));
             link.send(Msg::Limits(all, found));
         }
     });
@@ -499,14 +502,52 @@ fn claude_app(f: Dated) -> Option<Plan> {
 struct LiveState {
     running: bool,
     last: Option<Instant>,
+    last_signin: Option<Instant>,
     codex: Option<Plan>,
     claude: Option<Plan>,
     antigravity: Option<Plan>,
     muse: Option<Plan>,
     grok: Option<Plan>,
+    muse_state: Option<Missing>,
+    grok_state: Option<Missing>,
 }
 
-static LIVE: Mutex<LiveState> = Mutex::new(LiveState { running: false, last: None, codex: None, claude: None, antigravity: None, muse: None, grok: None });
+static LIVE: Mutex<LiveState> = Mutex::new(LiveState {
+    running: false,
+    last: None,
+    last_signin: None,
+    codex: None,
+    claude: None,
+    antigravity: None,
+    muse: None,
+    grok: None,
+    muse_state: None,
+    grok_state: None,
+});
+
+fn live_states(cfg: &smooth_core::config::Ai) -> Vec<(&'static str, Missing)> {
+    let (mu, gr) = {
+        let s = LIVE.lock().unwrap();
+        (s.muse_state, s.grok_state)
+    };
+    let mut v = vec![];
+    if cfg.claude {
+        v.push(("claude", if claude_exe().is_some() { Missing::NoAnswer } else { Missing::NotInstalled }));
+    }
+    if cfg.codex {
+        v.push(("codex", if codex_exe().is_some() { Missing::NoAnswer } else { Missing::NotInstalled }));
+    }
+    if cfg.antigravity {
+        v.push(("antigravity", if agy_exe().is_some() { Missing::NoAnswer } else { Missing::NotInstalled }));
+    }
+    if cfg.muse {
+        v.push(("muse", mu.unwrap_or_else(|| if muse_exe().is_some() { Missing::NoAnswer } else { Missing::NotInstalled })));
+    }
+    if cfg.grok {
+        v.push(("grok", gr.unwrap_or_else(|| if grok_exe().is_some() { Missing::NoAnswer } else { Missing::NotInstalled })));
+    }
+    v
+}
 
 fn live_cached(cfg: &smooth_core::config::Ai) -> Vec<Plan> {
     let s = LIVE.lock().unwrap();
@@ -530,32 +571,35 @@ fn live_cached(cfg: &smooth_core::config::Ai) -> Vec<Plan> {
 }
 
 fn maybe_refresh_live(link: &Link, cfg: &smooth_core::config::Ai) {
-    let should = {
+    let (full, want_muse, want_grok) = {
         let mut s = LIVE.lock().unwrap();
-        if s.running || s.last.is_some_and(|t| t.elapsed() < Duration::from_secs(300)) {
-            false
-        } else {
-            s.running = true;
-            true
+        if s.running {
+            return;
         }
+        let full = s.last.is_none_or(|t| t.elapsed() >= Duration::from_secs(300));
+        let m_in = cfg.muse && s.muse_state == Some(Missing::SignIn);
+        let g_in = cfg.grok && s.grok_state == Some(Missing::SignIn);
+        let short = !full && (m_in || g_in) && s.last_signin.or(s.last).is_none_or(|t| t.elapsed() >= Duration::from_secs(60));
+        if !full && !short {
+            return;
+        }
+        s.running = true;
+        (full, full && cfg.muse || !full && m_in, full && cfg.grok || !full && g_in)
     };
-    if !should {
-        return;
-    }
     let (link, cfg) = (link.clone(), cfg.clone());
     thread("limits-live", move || {
         let (mut cx, mut cl, mut ag, mut mu, mut gr) = (None, None, None, None, None);
         std::thread::scope(|s| {
-            let h_codex = cfg.codex.then(|| s.spawn(query_codex));
-            let h_claude = cfg.claude.then(|| s.spawn(query_claude));
-            let h_ag = cfg.antigravity.then(|| s.spawn(query_antigravity));
-            let h_muse = cfg.muse.then(|| s.spawn(query_muse));
-            let h_grok = cfg.grok.then(|| s.spawn(query_grok));
+            let h_codex = (full && cfg.codex).then(|| s.spawn(query_codex));
+            let h_claude = (full && cfg.claude).then(|| s.spawn(query_claude));
+            let h_ag = (full && cfg.antigravity).then(|| s.spawn(query_antigravity));
+            let h_muse = want_muse.then(|| s.spawn(query_muse));
+            let h_grok = want_grok.then(|| s.spawn(query_grok));
             cx = h_codex.and_then(|h| h.join().ok().flatten());
             cl = h_claude.and_then(|h| h.join().ok().flatten());
             ag = h_ag.and_then(|h| h.join().ok().flatten());
-            mu = h_muse.and_then(|h| h.join().ok().flatten());
-            gr = h_grok.and_then(|h| h.join().ok().flatten());
+            mu = h_muse.and_then(|h| h.join().ok());
+            gr = h_grok.and_then(|h| h.join().ok());
         });
         {
             let mut s = LIVE.lock().unwrap();
@@ -568,13 +612,37 @@ fn maybe_refresh_live(link: &Link, cfg: &smooth_core::config::Ai) {
             if ag.is_some() {
                 s.antigravity = ag;
             }
-            if mu.is_some() {
-                s.muse = mu;
+            match mu {
+                Some(Ok(p)) => {
+                    s.muse = Some(p);
+                    s.muse_state = None;
+                }
+                Some(Err(e)) => {
+                    if e != Missing::NoAnswer {
+                        s.muse = None;
+                    }
+                    s.muse_state = Some(e);
+                }
+                None => {}
             }
-            if gr.is_some() {
-                s.grok = gr;
+            match gr {
+                Some(Ok(p)) => {
+                    s.grok = Some(p);
+                    s.grok_state = None;
+                }
+                Some(Err(e)) => {
+                    if e != Missing::NoAnswer {
+                        s.grok = None;
+                    }
+                    s.grok_state = Some(e);
+                }
+                None => {}
             }
-            s.last = Some(Instant::now());
+            let now = Instant::now();
+            if full {
+                s.last = Some(now);
+            }
+            s.last_signin = Some(now);
             s.running = false;
         }
         limits(&link, &cfg);
@@ -671,10 +739,15 @@ fn agy_exe() -> Option<PathBuf> {
 }
 
 fn muse_exe() -> Option<PathBuf> {
-    find_in_path(&["muse.exe", "muse.cmd"]).or_else(|| {
-        let p = PathBuf::from(std::env::var_os("USERPROFILE")?).join(".local").join("bin").join("muse.exe");
-        p.is_file().then_some(p)
-    })
+    find_in_path(&["muse.exe", "muse.cmd"])
+        .or_else(|| {
+            let p = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Programs").join("muse").join("muse.cmd");
+            p.is_file().then_some(p)
+        })
+        .or_else(|| {
+            let p = PathBuf::from(std::env::var_os("USERPROFILE")?).join(".local").join("bin").join("muse.exe");
+            p.is_file().then_some(p)
+        })
 }
 
 fn grok_exe() -> Option<PathBuf> {
@@ -684,7 +757,7 @@ fn grok_exe() -> Option<PathBuf> {
     })
 }
 
-fn run_with_timeout(mut cmd: std::process::Command) -> Option<String> {
+fn run_with_timeout(mut cmd: std::process::Command) -> Option<(bool, String)> {
     use std::io::Read;
     use std::os::windows::process::CommandExt;
     use std::process::Stdio;
@@ -710,8 +783,8 @@ fn run_with_timeout(mut cmd: std::process::Command) -> Option<String> {
         }
         let _ = child.kill();
     }
-    let _ = child.wait();
-    res
+    let status = child.wait().ok()?;
+    res.map(|s| (status.success(), s))
 }
 
 fn query_codex() -> Option<Plan> {
@@ -788,7 +861,7 @@ fn query_claude() -> Option<Plan> {
     let mut cmd = std::process::Command::new(exe);
     cmd.args(["-p", "/usage", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "project"])
         .current_dir(data_dir());
-    let out = run_with_timeout(cmd)?;
+    let (_, out) = run_with_timeout(cmd)?;
     let now = os::util::now();
     usage::claude_live(&out, now, os::util::to_local(now) - now)
 }
@@ -797,24 +870,30 @@ fn query_antigravity() -> Option<Plan> {
     let exe = agy_exe()?;
     let mut cmd = std::process::Command::new(exe);
     cmd.args(["usage", "--json"]);
-    let out = run_with_timeout(cmd)?;
+    let (_, out) = run_with_timeout(cmd)?;
     usage::antigravity(&out, os::util::now())
 }
 
-fn query_muse() -> Option<Plan> {
-    let exe = muse_exe()?;
+fn query_muse() -> Result<Plan, Missing> {
+    let exe = muse_exe().ok_or(Missing::NotInstalled)?;
     let mut cmd = std::process::Command::new(exe);
     cmd.args(["usage", "--json"]);
-    let out = run_with_timeout(cmd)?;
-    usage::muse(&out, os::util::now())
+    let (ok, out) = run_with_timeout(cmd).ok_or(Missing::NoAnswer)?;
+    if !ok {
+        return Err(Missing::SignIn);
+    }
+    usage::muse(&out, os::util::now()).ok_or(Missing::NoAnswer)
 }
 
-fn query_grok() -> Option<Plan> {
-    let exe = grok_exe()?;
+fn query_grok() -> Result<Plan, Missing> {
+    let exe = grok_exe().ok_or(Missing::NotInstalled)?;
     let mut cmd = std::process::Command::new(exe);
     cmd.args(["usage", "--json"]);
-    let out = run_with_timeout(cmd)?;
-    usage::grok(&out, os::util::now())
+    let (ok, out) = run_with_timeout(cmd).ok_or(Missing::NoAnswer)?;
+    if !ok {
+        return Err(Missing::SignIn);
+    }
+    usage::grok(&out, os::util::now()).ok_or(Missing::NoAnswer)
 }
 fn codex_home() -> Option<PathBuf> {
     std::env::var_os("CODEX_HOME").filter(|p| !p.is_empty()).map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".codex")))

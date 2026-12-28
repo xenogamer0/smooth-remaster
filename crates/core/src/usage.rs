@@ -29,6 +29,42 @@ pub struct Plan {
     pub spare: u32,
 }
 
+/// Why an enabled AI service has no readings yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Missing {
+    NotInstalled,
+    SignIn,
+    NoAnswer,
+}
+
+/// An enabled AI service that has no readings yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Gap {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub login: &'static str,
+    pub state: Missing,
+}
+
+/// What to show for enabled AI services that have no plan yet.
+pub fn missing(cfg: &Ai, plans: &[Plan], states: &[(&str, Missing)]) -> Vec<Gap> {
+    let services = [
+        ("claude", "Claude", "claude", cfg.claude),
+        ("codex", "Codex", "codex login", cfg.codex),
+        ("antigravity", "Antigravity", "agy", cfg.antigravity),
+        ("muse", "Muse", "muse login", cfg.muse),
+        ("grok", "Grok", "grok login", cfg.grok),
+    ];
+    services
+        .into_iter()
+        .filter(|(id, _, _, on)| *on && !plans.iter().any(|p| p.id == *id))
+        .map(|(id, name, login, _)| {
+            let state = states.iter().find(|(k, _)| *k == id).map_or(Missing::NoAnswer, |(_, s)| *s);
+            Gap { id, name, login, state }
+        })
+        .collect()
+}
+
 /// Something worth telling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Turn {
@@ -694,5 +730,21 @@ mod tests {
 
         assert_eq!(grok(r#"{"status":"error","usedPercent":10}"#, 0), None);
         assert_eq!(grok("{broken", 0), None);
+    }
+    #[test]
+    fn missing_lists_enabled_services_without_a_plan() {
+        let mut cfg = Ai::default();
+        cfg.claude = false;
+        let plans = vec![Plan { id: "codex".into(), name: "Codex".into(), maker: "Codex".into(), windows: vec![], seen: 0, spare: 0 }];
+        let states = [("muse", Missing::SignIn), ("grok", Missing::NotInstalled)];
+        let gaps = missing(&cfg, &plans, &states);
+        assert_eq!(
+            gaps,
+            [
+                Gap { id: "antigravity", name: "Antigravity", login: "agy", state: Missing::NoAnswer },
+                Gap { id: "muse", name: "Muse", login: "muse login", state: Missing::SignIn },
+                Gap { id: "grok", name: "Grok", login: "grok login", state: Missing::NotInstalled },
+            ]
+        );
     }
 }

@@ -9,6 +9,7 @@ use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
+use smooth_core::usage::Missing;
 use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
@@ -77,10 +78,6 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         // Without words on it, it says them when pointed at.
         s.tip = match i {
-            Island::Ai => {
-                let t = ai_tip(st);
-                (!t.is_empty()).then_some(t)
-            }
             Island::ShowDesktop => Some(s.label.clone()),
             _ => None,
         };
@@ -102,13 +99,17 @@ fn detail(st: &State, i: Island) -> String {
         },
         Island::Spotify => st.spotify.as_ref().map_or_else(|| "Spotify".into(), |t| format!("{} – {}", t.title, t.artist)),
         Island::Disk => s.disks.first().map_or(String::new(), |d| match st.cfg.bar.disk {
-            DiskShows::Free => format!("{}: {}", d.letter, tr("{} free").replace("{}", &bytes(d.free))),
+            DiskShows::Free => {
+                let v = if d.total > 0 { 1.0 - d.free as f32 / d.total as f32 } else { 0.0 };
+                format!("{}: {}, {}", d.letter, percent(v), tr("{} free").replace("{}", &bytes(d.free)))
+            }
             DiskShows::Activity => format!("{}: {}", d.letter, tr("{} active").replace("{}", &percent(d.busy))),
         }),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
         Island::Ai => {
-            let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
+            let mut all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
             let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
+            all.extend(st.found.missing.iter().filter(|g| g.state != Missing::NotInstalled).map(|g| format!("{} —", g.name)));
             what + &all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
@@ -162,36 +163,6 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
 fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth_core::usage::Window)> {
     let seats = smooth_core::usage::seats(&st.cfg.ai, &st.accounts);
     st.accounts.iter().zip(seats).filter(|x| x.1 == smooth_core::config::Seat::Bar).filter_map(|(p, _)| Some((p, p.main(st.cfg.ai.number_for(&p.id), utc(st))?)))
-}
-
-fn ai_tip(st: &State) -> String {
-    let now = utc(st);
-    let seats = smooth_core::usage::seats(&st.cfg.ai, &st.accounts);
-    st.accounts
-        .iter()
-        .zip(seats)
-        .filter(|x| x.1 != smooth_core::config::Seat::Hidden)
-        .filter_map(|(p, _)| {
-            let whole: Vec<_> = p.windows.iter().filter(|w| w.label.is_empty()).collect();
-            let list = if whole.is_empty() { p.windows.iter().collect() } else { whole };
-            let parts: Vec<_> = list
-                .into_iter()
-                .map(|w| {
-                    let w = w.current(now);
-                    let pct = limit(&st.cfg.ai, w.used);
-                    let left = w.resets_at - now;
-                    let when = match left {
-                        _ if w.resets_at == 0 => String::new(),
-                        1.. => format!(" ({})", tr("resets in {}").replace("{}", &span(left))),
-                        _ => format!(" ({})", tr("just reset")),
-                    };
-                    format!("{}: {pct}{when}", super::widgets::window_name(&w))
-                })
-                .collect();
-            (!parts.is_empty()).then(|| format!("{}: {}", p.name, parts.join(", ")))
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 pub(crate) fn windows_drive() -> char {
@@ -474,7 +445,9 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                         let v = if d.total > 0 { 1.0 - d.free as f32 / d.total as f32 } else { 0.0 };
                         gauge(f, v, g::DISK);
                         f.gap(6.0);
-                        f.text(&bytes(d.free), 13.0, 600, c.text);
+                        f.sized(&percent(v), "88%", 13.0, 600, c.text);
+                        f.gap(5.0);
+                        f.text(&bytes(d.free), 12.5, 400, c.dim);
                     }
                     DiskShows::Activity => {
                         gauge(f, d.busy, g::DISK);
@@ -488,7 +461,10 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     let s = ui.spot(rect(from, 4.0, f.x - from, f.h - 8.0), &label, 16.0, Act::DiskClick(d.letter));
                     s.alt = Act::Open(What::Menu(Menu::Disk));
                     s.detail = match st.cfg.bar.disk {
-                        DiskShows::Free => format!("{}: {}", d.letter, tr("{} free").replace("{}", &bytes(d.free))),
+                        DiskShows::Free => {
+                            let v = if d.total > 0 { 1.0 - d.free as f32 / d.total as f32 } else { 0.0 };
+                            format!("{}: {}, {}", d.letter, percent(v), tr("{} free").replace("{}", &bytes(d.free)))
+                        }
                         DiskShows::Activity => format!("{}: {}", d.letter, tr("{} active").replace("{}", &percent(d.busy))),
                     };
                 }
@@ -530,6 +506,17 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.gap(5.0);
                 }
                 f.sized(&percent(shown), "88%", 13.0, 600, c.text);
+            }
+            for g in st.found.missing.iter().filter(|g| g.state != Missing::NotInstalled) {
+                f.gap(if any { 12.0 } else { 0.0 });
+                any = true;
+                f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, 0.0, ai_track(&c, 0.0), ai_track(&c, 0.0)));
+                f.gap(7.0);
+                if cfg.detail == Detail::Names {
+                    f.text(g.name, 12.5, 400, c.dim);
+                    f.gap(5.0);
+                }
+                f.sized("—", "88%", 13.0, 600, c.dim);
             }
             if !any {
                 f.icon(g::BOLT, 14.0, c.dim);
