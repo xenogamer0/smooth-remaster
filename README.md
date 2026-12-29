@@ -59,6 +59,20 @@ The file is not signed, so Windows SmartScreen may warn you the first time. Sett
 
 To build it, install [Rust](https://rustup.rs) and the Visual Studio C++ build tools, then run `cargo build --release`. The program is in `target\release`.
 
+## Google Calendar
+
+What you add to the agenda goes to your main Google calendar, and the events of the calendars you have ticked there show up here. Events are checked about every five minutes, and when you open the home panel. Only events made in Smooth Remaster can be deleted from it.
+
+Google asks every program to be registered, so you need a file of your own once:
+
+1. In the [Google Cloud console](https://console.cloud.google.com), create a project and enable the *Google Calendar API*.
+2. Set up the consent screen for yourself, and publish it: while it is in testing, Google ends the access after seven days.
+3. Under *Credentials*, create an OAuth client of the type *Desktop app* and download its JSON file.
+4. Save it as `%LOCALAPPDATA%\Smooth Remaster\google.json`.
+5. *Settings → Weather and accounts → Calendars → Google Calendar → Connect*, and say yes in the browser.
+
+*Disconnect* throws the key away on this PC. To take the access back at Google too, use the [connections of your account](https://myaccount.google.com/connections).
+
 ## Privacy
 
 Smooth Remaster has no telemetry and does not ask you to create an account. It does not check for updates.
@@ -74,6 +88,7 @@ Smooth Remaster has no telemetry and does not ask you to create an account. It d
 - Weather: the town you type, then its coordinates, go to [Open-Meteo](https://open-meteo.com).
 - GitHub activity: the public contributions page of the user name you enter.
 - Calendars: the `.ics` addresses you add.
+- Google Calendar: once you connect it, events go both ways between the agenda and your Google account. The key is kept encrypted by Windows in `%LOCALAPPDATA%\Smooth Remaster\google.bin`.
 - Your own AI limit sources: the `https://` addresses you add.
 - Web searches open in your browser with the search engine you chose.
 

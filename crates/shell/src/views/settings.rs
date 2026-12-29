@@ -584,6 +584,14 @@ fn rows(l: &mut List, p: Page) {
                     })),
                 );
             }
+            let g = &st.google;
+            let sub = match (g.on, g.waiting) {
+                _ if !g.wrong.is_empty() => g.wrong.as_str(),
+                (true, _) => tr("Connected"),
+                (_, true) => tr("Waiting for you in the browser"),
+                _ => tr("What you add here goes there, and the other way round"),
+            };
+            l.button(tr("Google Calendar"), sub, if g.on { tr("Disconnect") } else { tr("Connect") }, Act::Google(!g.on));
             l.field(tr("Add a calendar"), tr("Private .ics address from Google, Outlook or Apple"), Field::Calendar, "https://…");
             l.section(tr("Accounts"));
             l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
@@ -595,6 +603,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
             l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
+            l.note(tr("Once Google Calendar is connected, what you add to the agenda goes to your Google account."));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {

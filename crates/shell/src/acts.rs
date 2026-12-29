@@ -254,11 +254,32 @@ impl App {
                 self.st.month ^= true;
                 self.dirty |= topic::VIEW;
             }
-            Act::EventDelete(i) => {
-                if i < self.st.own.len() {
-                    self.st.own.remove(i);
+            Act::EventDelete(which) => {
+                match which {
+                    Mine::Here(i) if i < self.st.own.len() => {
+                        self.st.own.remove(i);
+                    }
+                    Mine::Here(_) => {}
+                    Mine::Google(id) => {
+                        self.st.google.meetings.retain(|m| m.id != id);
+                        self.st.google.gone.push(id);
+                    }
                 }
                 self.events_changed();
+            }
+            Act::Google(on) => {
+                self.st.google = Google::default();
+                if !on {
+                    crate::google::forget();
+                } else if crate::google::connect(&self.link) {
+                    self.st.google.waiting = true;
+                } else {
+                    self.st.google.wrong = tr("Google Calendar needs a google.json file").into();
+                    util::thread("open", || {
+                        util::open(crate::google::HELP);
+                    });
+                }
+                self.dirty |= topic::AGENDA | topic::VIEW;
             }
             Act::Field(f) => self.set_field(Some(f)),
             Act::Submit(f) => self.submit(f),
@@ -579,6 +600,9 @@ impl App {
     fn events_changed(&mut self) {
         self.unsaved.own = true;
         self.after(Tick::Save, 500);
+        if self.st.google.on {
+            self.later(Tick::Google, 500);
+        }
         self.dirty |= topic::AGENDA;
     }
 

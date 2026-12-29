@@ -6,6 +6,7 @@ use smooth_core::config::{Agents, AppsOn, Config, Island, Place, Role};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
+use smooth_core::google::Meeting;
 use smooth_core::ics::Event;
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
@@ -202,7 +203,9 @@ pub enum Act {
     CopyCode,
     Day(Date),
     Month,
-    EventDelete(usize),
+    EventDelete(Mine),
+    /// Connect Google Calendar, or let go of it.
+    Google(bool),
     Field(Field),
     Submit(Field),
     Slide(Slide),
@@ -351,6 +354,28 @@ pub enum Pill {
     Idle,
 }
 
+/// An event that was made here, and so can be deleted here.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Mine {
+    Here(usize),
+    Google(String),
+}
+
+/// Google Calendar, if it is connected.
+#[derive(Default)]
+pub struct Google {
+    pub on: bool,
+    /// The browser is asking the user.
+    pub waiting: bool,
+    pub busy: bool,
+    /// What the user should know; mostly empty.
+    pub wrong: String,
+    pub meetings: Vec<Meeting>,
+    /// Deleted here, but not yet there.
+    pub gone: Vec<String>,
+    pub synced: Option<Instant>,
+}
+
 pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
@@ -411,6 +436,7 @@ pub struct State {
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
     pub events: Vec<Event>,
+    pub google: Google,
     pub own: Vec<OwnEvent>,
     pub todos: Vec<Todo>,
     pub stash: Stash,
@@ -514,6 +540,7 @@ impl State {
             weather: None,
             towns: vec![],
             events: vec![],
+            google: Google::default(),
             own: vec![],
             todos: vec![],
             stash: Default::default(),
@@ -674,18 +701,19 @@ impl State {
         let events = self.events.iter().filter(|e| !e.all_day).map(|e| (e.start, e.title.as_str()));
         // Without a time they are kept at midnight.
         let own = self.own.iter().filter(|e| minutes(e.start) != 0).map(|e| (e.start, e.title.as_str()));
-        events.chain(own).filter(|e| (self.now - 300..=self.now + 3600).contains(&e.0)).min_by_key(|e| e.0)
+        let google = self.google.meetings.iter().filter(|m| !m.event.all_day).map(|m| (m.event.start, m.event.title.as_str()));
+        events.chain(google).chain(own).filter(|e| (self.now - 300..=self.now + 3600).contains(&e.0)).min_by_key(|e| e.0)
     }
-    /// Events of one day, own ones included, in order: start, end, title, place, index of an own event.
-    pub fn agenda(&self, day: Date) -> Vec<(i64, i64, String, String, Option<usize>)> {
+    /// Events of one day, own ones included, in order: start, end, title, place, and what to delete if it was made here.
+    pub fn agenda(&self, day: Date) -> Vec<(i64, i64, String, String, Option<Mine>)> {
         let (a, b) = (day.at(0), day.add(1).at(0));
-        let mut v: Vec<_> = self
-            .events
-            .iter()
-            .filter(|e| e.start < b && e.end.max(e.start + 1) > a)
-            .map(|e| (if e.all_day { a } else { e.start }, if e.all_day { b } else { e.end }, e.title.clone(), e.place.clone(), None))
-            .collect();
-        v.extend(self.own.iter().enumerate().filter(|(_, e)| e.start >= a && e.start < b).map(|(i, e)| (e.start, e.start, e.title.clone(), String::new(), Some(i))));
+        let on = |e: &Event| e.start < b && e.end.max(e.start + 1) > a;
+        let line = |e: &Event, mine| (if e.all_day { a } else { e.start }, if e.all_day { b } else { e.end }, e.title.clone(), e.place.clone(), mine);
+        let mut v: Vec<_> = self.google.meetings.iter().filter(|m| on(&m.event)).map(|m| line(&m.event, m.ours().then(|| Mine::Google(m.id.clone())))).collect();
+        // The same calendar may also be there by its address.
+        let twice = |e: &Event| self.google.meetings.iter().any(|m| m.event.start == e.start && m.event.title == e.title);
+        v.extend(self.events.iter().filter(|e| on(e) && !twice(e)).map(|e| line(e, None)));
+        v.extend(self.own.iter().enumerate().filter(|(_, e)| e.start >= a && e.start < b).map(|(i, e)| (e.start, e.start, e.title.clone(), String::new(), Some(Mine::Here(i)))));
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
         v
     }
@@ -737,6 +765,20 @@ mod tests {
             assert_eq!((v.len(), v[0].0, v[0].1), (1, day.at(0), day.add(1).at(0)));
         }
         assert!(st.agenda(d.add(2)).is_empty());
+    }
+    #[test]
+    fn google_and_the_other_calendars_together() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let d = Date::new(2026, 12, 24);
+        let ev = |title: &str, m| Event { title: title.into(), place: String::new(), start: d.at(m), end: d.at(m + 60), all_day: false };
+        st.google.meetings = vec![Meeting { event: ev("Call", 600), id: "x".into() }, Meeting { event: ev("Lunch", 720), id: "smooth1".into() }];
+        st.events = vec![ev("Call", 600), ev("Gym", 1000)];
+        st.own = vec![OwnEvent { title: "Bank".into(), start: d.at(900) }];
+        let seen = st.agenda(d).into_iter().map(|e| (e.2, e.4)).collect::<Vec<_>>();
+        // Only what was made here can be deleted here.
+        assert_eq!(seen, [("Call".into(), None), ("Lunch".into(), Some(Mine::Google("smooth1".into()))), ("Bank".into(), Some(Mine::Here(0))), ("Gym".into(), None)]);
+        st.now = d.at(590);
+        assert_eq!(st.pill(), Pill::Next(d.at(600), "Call".into()));
     }
     #[test]
     fn the_pill_shows_events_of_your_own() {

@@ -1,5 +1,6 @@
 //! The program: one thread that waits, hears what happened, changes the state and repaints
 //! what the change touched. Between events it sleeps.
+use crate::google::News as Heard;
 use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg, StatsAsk};
 use crate::overlay::{in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
@@ -68,6 +69,7 @@ pub enum Tick {
     Rescan,
     Weather,
     Calendars,
+    Google,
     Github,
     Limits,
     /// Has something been changed in Spotify itself?
@@ -273,6 +275,7 @@ impl App {
         st.user = util::user_name();
         st.todos = store::load(&file("todos.json"));
         st.own = store::load(&file("events.json"));
+        st.google.on = crate::google::connected();
         st.stash = store::load(&file("stash.json"));
         st.screen = store::load(&file("screen.json"));
         st.battery = power::battery();
@@ -369,7 +372,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Spotify, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Google, Tick::Github, Tick::Limits, Tick::Spotify, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.arrived();
@@ -699,6 +702,14 @@ impl App {
                     self.after(Tick::Calendars, 30 * 60_000);
                 }
             }
+            Tick::Google if self.st.google.busy => self.after(Tick::Google, 1000),
+            Tick::Google => {
+                if self.st.google.on {
+                    self.st.google.busy = true;
+                    crate::google::sync(&self.link, self.st.own.clone(), self.st.google.gone.clone());
+                    self.later(Tick::Google, 5 * 60_000);
+                }
+            }
             Tick::Github => {
                 if !self.st.cfg.feeds.github.is_empty() {
                     jobs::github(&self.link, &self.st.cfg.feeds.github);
@@ -815,7 +826,7 @@ impl App {
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
-                for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
+                for t in [Tick::Weather, Tick::Calendars, Tick::Google, Tick::Github] {
                     self.later(t, 8000);
                 }
                 let _ = self.to.net.send(net::Cmd::Refresh);
@@ -1185,6 +1196,45 @@ impl App {
             Msg::Events(v) => {
                 st.events = v;
                 self.dirty |= topic::AGENDA;
+            }
+            Msg::Google(news) => {
+                st.google.busy = false;
+                let mut soon = None;
+                match news {
+                    Heard::Connected => {
+                        st.google = Google { on: true, ..Default::default() };
+                        soon = Some(0);
+                    }
+                    Heard::Out(why) => {
+                        crate::google::forget();
+                        st.google = Google { wrong: why, ..Default::default() };
+                    }
+                    // Disconnected in the meantime.
+                    _ if !st.google.on => {}
+                    Heard::Synced { meetings, sent, gone } => {
+                        st.google.gone.retain(|x| !gone.contains(x));
+                        st.google.meetings = meetings;
+                        let left = &st.google.gone;
+                        st.google.meetings.retain(|m| !left.contains(&m.id));
+                        st.google.wrong.clear();
+                        st.google.synced = Some(Instant::now());
+                        if !sent.is_empty() {
+                            st.own.retain(|e| !sent.contains(e));
+                            self.unsaved.own = true;
+                        }
+                    }
+                    Heard::Failed(why) => {
+                        st.google.wrong = why;
+                        soon = Some(60_000);
+                    }
+                }
+                self.dirty |= topic::AGENDA | topic::VIEW;
+                if self.unsaved.own {
+                    self.after(Tick::Save, 500);
+                }
+                if let Some(ms) = soon {
+                    self.later(Tick::Google, ms);
+                }
             }
             Msg::Github(v) => {
                 st.github = v;
@@ -1795,6 +1845,9 @@ impl App {
             What::Home => {
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
+                if self.st.google.synced.is_some_and(|t| t.elapsed() > Duration::from_secs(30)) {
+                    self.later(Tick::Google, 0);
+                }
             }
             What::Quick(q) => {
                 let _ = self.to.power.send(power::Pick::Refresh);

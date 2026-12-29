@@ -83,6 +83,18 @@ pub fn to_local(utc: i64) -> i64 {
         ((out.dwHighDateTime as u64) << 32 | out.dwLowDateTime as u64) as i64 / 10_000_000 - EPOCH
     }
 }
+/// The other way round.
+pub fn to_utc(local: i64) -> i64 {
+    unsafe {
+        let t = ((local + EPOCH) * 10_000_000) as u64;
+        let ft = FILETIME { dwLowDateTime: t as u32, dwHighDateTime: (t >> 32) as u32 };
+        let (mut l, mut s, mut out) = (SYSTEMTIME::default(), SYSTEMTIME::default(), FILETIME::default());
+        if FileTimeToSystemTime(&ft, &mut l).is_err() || TzSpecificLocalTimeToSystemTime(None, &l, &mut s).is_err() || SystemTimeToFileTime(&s, &mut out).is_err() {
+            return local;
+        }
+        ((out.dwHighDateTime as u64) << 32 | out.dwLowDateTime as u64) as i64 / 10_000_000 - EPOCH
+    }
+}
 pub fn local_now() -> i64 {
     to_local(now())
 }
@@ -319,12 +331,36 @@ pub fn process_path(pid: u32) -> Option<String> {
         Some(String::from_utf16_lossy(&b[..n as usize]))
     }
 }
-/// SHA-256 in small hexadecimal letters; empty if Windows cannot say.
-pub fn sha256(b: &[u8]) -> String {
+pub fn sha256_raw(b: &[u8]) -> Option<[u8; 32]> {
     use windows::Win32::Security::Cryptography::*;
     let mut sum = [0u8; 32];
-    let ok = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, b, &mut sum) }.is_ok();
-    sum.iter().filter(|_| ok).map(|b| format!("{b:02x}")).collect()
+    unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, b, &mut sum) }.is_ok().then_some(sum)
+}
+/// SHA-256 in small hexadecimal letters; empty if Windows cannot say.
+pub fn sha256(b: &[u8]) -> String {
+    sha256_raw(b).iter().flatten().map(|b| format!("{b:02x}")).collect()
+}
+/// Bytes nobody can guess.
+pub fn random() -> Option<[u8; 32]> {
+    use windows::Win32::Security::Cryptography::*;
+    let mut b = [0u8; 32];
+    unsafe { BCryptGenRandom(None, &mut b, BCRYPT_USE_SYSTEM_PREFERRED_RNG) }.is_ok().then_some(b)
+}
+/// Encrypts so that only this user of Windows can read it, or reads it again.
+pub fn vault(b: &[u8], open: bool) -> Option<Vec<u8>> {
+    use windows::Win32::Security::Cryptography::*;
+    let from = CRYPT_INTEGER_BLOB { cbData: b.len() as u32, pbData: b.as_ptr() as _ };
+    let mut to = CRYPT_INTEGER_BLOB::default();
+    unsafe {
+        if open {
+            CryptUnprotectData(&from, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut to).ok()?;
+        } else {
+            CryptProtectData(&from, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut to).ok()?;
+        }
+        let out = std::slice::from_raw_parts(to.pbData, to.cbData as usize).to_vec();
+        LocalFree(Some(HLOCAL(to.pbData as _)));
+        Some(out)
+    }
 }
 pub fn file_stem(path: &str) -> String {
     std::path::Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
@@ -419,5 +455,19 @@ mod tests {
     #[test]
     fn sums() {
         assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+    #[test]
+    fn local_time_and_back() {
+        for t in [1_798_000_000, 1_782_000_000] {
+            assert_eq!(super::to_utc(super::to_local(t)), t);
+        }
+    }
+    #[test]
+    fn a_vault_opens_only_what_it_closed() {
+        let shut = super::vault(b"secret", false).unwrap();
+        assert!(!shut.windows(6).any(|w| w == b"secret"));
+        assert_eq!(super::vault(&shut, true).as_deref(), Some(&b"secret"[..]));
+        assert_eq!(super::vault(b"secret", true), None);
+        assert_ne!(super::random(), super::random());
     }
 }

@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Smooth Remaster 5 (on Smooth 0.6.0)
+
+### New
+
+- The agenda keeps in step with Google Calendar: what you add here goes there, and what is there shows up here. Settings →
+  Weather and accounts → Calendars. The README explains the file Google asks for.
+
 ## Smooth Remaster 4 (on Smooth 0.6.0)
 
 ### Better

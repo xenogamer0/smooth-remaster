@@ -36,7 +36,19 @@ fn status(code: u32) -> HRESULT {
 }
 
 /// Not more than about `limit` bytes. `so_far` hears how many there are.
-pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+pub fn fetch(url: &str, limit: usize, so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+    match request("GET", url, "", None, limit, so_far)? {
+        (200, b) => Ok(b),
+        (code, _) => Err(Error::new(status(code), format!("HTTP {code}"))),
+    }
+}
+/// Says something to a server: its status and its words, whatever they are. Headers end in `\r\n`. It goes to nobody else,
+/// so redirects are not followed.
+pub fn ask(method: &str, url: &str, headers: &str, body: &str) -> Result<(u32, String)> {
+    request(method, url, headers, Some(body.as_bytes()), LIMIT, |_| {}).map(|(code, b)| (code, String::from_utf8_lossy(&b).into_owned()))
+}
+
+fn request(method: &str, url: &str, headers: &str, body: Option<&[u8]>, limit: usize, mut so_far: impl FnMut(usize)) -> Result<(u32, Vec<u8>)> {
     unsafe {
         let wide: Vec<u16> = url.encode_utf16().collect();
         // A length of 0 tells WinHTTP to look for a terminating NUL, which wide does not have.
@@ -58,14 +70,18 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
         WinHttpSetTimeouts(s.0, 5000, 5000, 5000, 10000)?;
         // No compression: with it, reading fails on some machines, and the documents are small.
         let c = Handle::new(WinHttpConnect(s.0, &host, u.nPort, 0))?;
-        let r = Handle::new(WinHttpOpenRequest(c.0, w!("GET"), &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
-        WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;
+        let r = Handle::new(WinHttpOpenRequest(c.0, &HSTRING::from(method), &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+        if body.is_some() {
+            WinHttpSetOption(Some(r.0), WINHTTP_OPTION_DISABLE_FEATURE, Some(&WINHTTP_DISABLE_REDIRECTS.to_ne_bytes()))?;
+        }
+        let headers: Vec<u16> = headers.encode_utf16().collect();
+        let body = body.unwrap_or_default();
+        let n = body.len() as u32;
+        // SAFETY: the body outlives the request, which is closed at the end of this block.
+        WinHttpSendRequest(r.0, (!headers.is_empty()).then_some(&headers[..]), (n > 0).then_some(body.as_ptr() as _), n, n, 0)?;
         WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
         let (mut code, mut n) = (0u32, 4u32);
         WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some(&mut code as *mut _ as _), &mut n, std::ptr::null_mut())?;
-        if code != 200 {
-            return Err(Error::new(status(code), format!("HTTP {code}")));
-        }
         let mut out = vec![];
         let mut b = [0u8; 16384];
         loop {
@@ -77,7 +93,7 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
             out.extend_from_slice(&b[..n as usize]);
             so_far(out.len());
         }
-        Ok(out)
+        Ok((code, out))
     }
 }
 
@@ -119,5 +135,15 @@ mod tests {
     fn only_https_is_fetched() {
         assert!(fetch("http://example.com/a", 10, |_| {}).is_err());
         assert!(fetch("", 10, |_| {}).is_err());
+        assert!(ask("POST", "http://example.com/a", "", "x").is_err());
+    }
+    #[test]
+    #[ignore = "asks Google over the network"]
+    fn what_a_server_refuses_can_still_be_read() {
+        let (code, text) = ask("POST", "https://oauth2.googleapis.com/token", "Content-Type: application/x-www-form-urlencoded\r\n", "grant_type=refresh_token").unwrap();
+        assert!(code == 400 && text.contains("\"error\""), "{code} {text}");
+        let (code, text) = ask("GET", "https://www.googleapis.com/calendar/v3/users/me/calendarList", "Authorization: Bearer x\r\n", "").unwrap();
+        assert!(code == 401 && text.contains("error"), "{code} {text}");
+        assert_eq!(ask("DELETE", "https://www.googleapis.com/calendar/v3/calendars/primary/events/smooth0", "", "").unwrap().0, 401);
     }
 }
