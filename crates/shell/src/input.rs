@@ -675,6 +675,7 @@ impl App {
     pub fn set_spotify_volume(&mut self, v: f32) {
         let v = v.clamp(0.0, 1.0);
         if self.st.spotify_info.has_cli {
+            self.spotify_turned = Some(Instant::now());
             self.st.spotify_info.volume = Some(v);
             let _ = self.to.spotify.send(smooth_platform::spotify::Cmd::Volume(v));
         } else {

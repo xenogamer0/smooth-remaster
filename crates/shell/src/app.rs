@@ -70,6 +70,8 @@ pub enum Tick {
     Calendars,
     Github,
     Limits,
+    /// Has something been changed in Spotify itself?
+    Spotify,
     Agents,
     /// Is there a new version?
     Update,
@@ -172,6 +174,8 @@ pub struct App {
     used_up: HashMap<(String, String, i64), f32>,
     /// When T3 Code last wrote something.
     agents_at: Option<(u64, std::time::SystemTime)>,
+    /// When the volume of Spotify was changed from here.
+    pub spotify_turned: Option<Instant>,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
     /// Where it is, on which input window.
@@ -302,6 +306,7 @@ impl App {
             walls: HashMap::new(),
             used_up: HashMap::new(),
             agents_at: None,
+            spotify_turned: None,
             hover: None,
             pointer: None,
             last: (0, 0),
@@ -361,7 +366,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Spotify, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.arrived();
@@ -692,6 +697,15 @@ impl App {
                 jobs::limits(&self.link, &self.st.cfg.ai);
                 self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
             }
+            Tick::Spotify => {
+                let open = self.panel() == Some(&What::Widget(Island::Spotify));
+                let wanted = self.st.spotify.is_some() && self.st.spotify_info.has_cli && (open || self.st.cfg.bar.order.contains(&Island::Spotify));
+                let there = || util::process_path(wins::pid(util::hwnd(wins::foreground()))).is_some_and(|p| p.to_ascii_lowercase().ends_with("\\spotify.exe"));
+                if wanted {
+                    let _ = self.to.spotify.send(os::spotify::Cmd::Look);
+                }
+                self.after(Tick::Spotify, if wanted && (open || there()) { 1500 } else { 10_000 });
+            }
             Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {
                 let now = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::stamp(&r));
                 if now != self.agents_at {
@@ -973,11 +987,15 @@ impl App {
                 }
             }
             Msg::SpotifyInfo(mut info) => {
-                if matches!(&self.grab, crate::input::Grab::Slide(Slide::SpotifyVolume, ..)) {
+                // An answer from before it was turned here would make it jump back.
+                let turned = self.spotify_turned.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
+                if turned || matches!(&self.grab, crate::input::Grab::Slide(Slide::SpotifyVolume, ..)) {
                     info.volume = st.spotify_info.volume;
                 }
-                st.spotify_info = info;
-                self.dirty |= topic::MEDIA;
+                if st.spotify_info != info {
+                    st.spotify_info = info;
+                    self.dirty |= topic::MEDIA;
+                }
             }
             Msg::Levels(v) => {
                 let playing = st.track.as_ref().is_some_and(|t| t.playing);

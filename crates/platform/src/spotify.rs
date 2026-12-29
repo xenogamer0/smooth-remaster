@@ -29,6 +29,8 @@ pub struct Info {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cmd {
     Refresh,
+    /// The same song, but somebody may have liked it or turned the volume in Spotify itself. It does not say so.
+    Look,
     Like(bool),
     Volume(f32),
 }
@@ -205,6 +207,12 @@ pub fn start(post: Post<Info>) -> Sender<Cmd> {
                 }
                 Cmd::Refresh => {
                     state = query_all(&exe, &state);
+                    post(state.clone());
+                }
+                Cmd::Look => {
+                    let liked = state.uri.as_deref().and_then(|u| run(&exe, &["library", "contains", u, "--format", "json"])).and_then(|s| library_contains(&s));
+                    let volume = run(&exe, &["devices", "list", "--format", "json"]).map_or(state.volume, |s| active_device_volume(&s));
+                    state = Info { liked: liked.or(state.liked), volume, ..state };
                     post(state.clone());
                 }
                 Cmd::Like(want) => {

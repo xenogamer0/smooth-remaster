@@ -3,6 +3,12 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Smooth Remaster 2 (on Smooth 0.6.0)
+
+### Fixed
+
+- The Spotify island follows the volume and the heart when you change them in Spotify itself.
+
 ## Smooth Remaster 1 (on Smooth 0.6.0)
 
 ### New
