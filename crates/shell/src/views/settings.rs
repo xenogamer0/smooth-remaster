@@ -209,12 +209,51 @@ fn screens(l: &mut List) {
     items.push((tr("All").into(), bar.all_screens, set(Rc::new(|c| c.bar.use_screens(None)))));
     l.choose(tr("Number of screens"), if st.place == Place::Both { tr("The bar on top and the one below each have their own choice") } else { "" }, &items);
     if n > 1 {
-        let on = bar.on_screens(n);
-        for (i, m) in st.connected.iter().enumerate() {
-            let size = format!("{} × {}", m.w, m.h);
-            let sub = if m.primary { format!("{size}, {}", tr("main screen")) } else { size };
-            l.switch(&tr("Screen {}").replace("{}", &(i + 1).to_string()), &sub, on.contains(&i), set(Rc::new(move |c| c.bar.toggle_screen(i, n))));
+        map(l);
+    }
+}
+
+/// The screens as they stand on the table. A click gives one a bar or takes it away.
+fn map(l: &mut List) {
+    const H: f32 = 132.0;
+    let r = l.a.cut_top(H + 6.0).inset(0.0, 3.0);
+    if l.dry {
+        return;
+    }
+    let (st, c) = (l.ui.st, l.ui.c);
+    let all = &st.connected;
+    let on = st.cfg.bar.on_screens(all.len());
+    l.ui.p.fill(r, ROW_RADIUS, c.card);
+    let q = r.inset(ROW_PAD, 14.0);
+    let w = q.w * 0.56;
+    l.ui.text(tr("Which screens"), rect(q.x, q.y, q.w - w, 20.0), 13.5, 400, c.text);
+    l.ui.para(tr("Click those that get the bar"), rect(q.x, q.y + 21.0, q.w - w - 14.0, q.h - 21.0), 12.0, c.faint);
+    let left = all.iter().map(|m| m.x).min().unwrap_or(0);
+    let top = all.iter().map(|m| m.y).min().unwrap_or(0);
+    let wide = all.iter().map(|m| m.x + m.w).max().unwrap_or(1) - left;
+    let high = all.iter().map(|m| m.y + m.h).max().unwrap_or(1) - top;
+    let k = (w / wide as f32).min(q.h / high as f32);
+    let (x0, y0) = (q.right() - wide as f32 * k, q.cy() - high as f32 * k / 2.0);
+    for (i, m) in all.iter().enumerate() {
+        let on = on.contains(&i);
+        let r = rect(x0 + (m.x - left) as f32 * k, y0 + (m.y - top) as f32 * k, m.w as f32 * k, m.h as f32 * k).inset(2.0, 2.0);
+        let ink = if on { c.on_accent } else { c.dim };
+        l.ui.p.fill(r, 8.0, if on { c.accent } else { c.track });
+        if on {
+            // Where the bar is going to be.
+            let y = if st.cfg.bar.edge == Edge::Top { r.y + 5.0 } else { r.bottom() - 8.0 };
+            l.ui.p.fill(rect(r.cx() - r.w * 0.3, y, r.w * 0.6, 3.0), 1.5, ink);
         }
+        l.ui.center(&(i + 1).to_string(), rect(r.x, r.cy() - 13.0, r.w, 26.0), 18.0, 600, ink);
+        let mut size = format!("{} × {}", m.w, m.h);
+        if m.primary {
+            size = format!("{size}, {}", tr("main screen"));
+        }
+        let n = all.len();
+        let s = l.ui.spot(r, &tr("Screen {}").replace("{}", &(i + 1).to_string()), 8.0, Act::Set(Rc::new(move |c| c.bar.toggle_screen(i, n))));
+        s.role = Role::Toggle(on);
+        s.detail = size.clone();
+        s.tip = Some(size);
     }
 }
 
@@ -238,21 +277,6 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
         }
         Page::Look => {
-            l.section(tr("Glass"));
-            l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
-            l.pick(
-                tr("Background"),
-                tr("Live blurs what is behind; wallpaper costs less"),
-                picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
-            );
-            if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {
-                let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
-                l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
-            }
-            accent(l);
-            l.section(tr("Size and font"));
-            l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
-            l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
             l.section(tr("Position"));
             l.choose(
                 tr("Place"),
@@ -286,6 +310,21 @@ fn rows(l: &mut List, p: Page) {
                     Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
                 }
             }
+            l.section(tr("Glass"));
+            l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
+            l.pick(
+                tr("Background"),
+                tr("Live blurs what is behind; wallpaper costs less"),
+                picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
+            );
+            if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {
+                let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
+                l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
+            }
+            accent(l);
+            l.section(tr("Size and font"));
+            l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
+            l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
             l.section(tr("Bar"));
             if let Some(q) = l.row(tr("App icon size"), "", 250.0) {
                 let size = cfg.bar.icon_size;

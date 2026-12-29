@@ -20,7 +20,7 @@ A desktop bar for Windows 11, written in Rust: AI limits, system load, Spotify a
 
 While the bar is at the top, *Replace the taskbar* on the *General* page adds the bottom bar.
 
-**On the screens you choose.** Under *Settings → Appearance → Position*, pick one, two, three or all screens, or switch each one on and off. A screen without the bar keeps the Windows taskbar, which slides in when the pointer touches the edge.
+**On the screens you choose.** Under *Settings → Appearance → Position*, pick one, two, three or all screens, or click the ones you want in the drawing of your desk. A screen without the bar keeps the Windows taskbar, which slides in when the pointer touches the edge.
 
 **Five AI services in one island:** Claude, Codex, Antigravity, Muse and Grok. Point at the island or click it to see the limits each service reports, such as the session and the week. Muse and Grok are read with their own commands, `muse usage --json` and `grok usage --json`; their login files are not read.
 

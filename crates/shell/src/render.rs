@@ -497,6 +497,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
     let mut st = State::new(cfg, os::util::SystemLook { dark, transparency: true, animations: true, h24: true, language: "en", accent: None });
+    let screen = |x, y, w, h, primary| os::util::Monitor { id: 0, name: String::new(), x, y, w, h, scale: 1.0, primary };
+    st.connected = vec![screen(0, 0, 2560, 1440, true), screen(2560, 130, 1920, 1080, false)];
     let day = Date::new(2026, 5, 14);
     (st.now, st.day) = (day.at(16 * 60 + 29), day);
     st.user = "Ada Nowak".into();

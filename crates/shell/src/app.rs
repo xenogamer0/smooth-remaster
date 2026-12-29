@@ -231,6 +231,8 @@ pub struct App {
     pub taking: Option<crate::clips::Taking>,
     /// Bring what is selected into view after the next painting.
     pub reveal: bool,
+    /// How far the panel had been scrolled before the bars were made anew.
+    scrolled: f32,
     apps_at: Option<Instant>,
     /// How long to wait before each further look at them, the next one last.
     apps_again: Vec<u64>,
@@ -341,6 +343,7 @@ impl App {
             sketch: None,
             taking: None,
             reveal: false,
+            scrolled: 0.0,
             apps_at: None,
             apps_again: vec![],
             memory: store::load(&crate::update::memory_file()),
@@ -477,6 +480,15 @@ impl App {
         }
         let wanted: Vec<String> = self.st.wanted.borrow_mut().drain().collect();
         self.take_off();
+        let at = std::mem::take(&mut self.scrolled);
+        if at > 0.0 {
+            if let Some((n, slot)) = self.front() {
+                let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
+                    let what = s.what.clone();
+                    s.page.scroll_to(cx, &what, at)
+                });
+            }
+        }
         if std::mem::take(&mut self.reveal) {
             if let Some((n, slot)) = self.front() {
                 let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
@@ -2211,7 +2223,9 @@ impl App {
         }
         if was.general.size != now.general.size || was.bar.edge != now.bar.edge || !self.same_screens() {
             let open = self.shown.panel.clone();
+            let at = self.front().and_then(|(n, slot)| self.screens[n].surface(slot)).map_or(0.0, |s| s.page.scrolled());
             self.start_over();
+            self.scrolled = at;
             // Stay in the settings while trying things out.
             if let Some(p) = open {
                 self.open(p.what, Some(p.monitor), None);
