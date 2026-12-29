@@ -3,7 +3,7 @@
 use crate::google::News as Heard;
 use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg, StatsAsk};
-use crate::overlay::{in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
+use crate::overlay::{in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot, WINDOW};
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
 use crate::update::Answer;
@@ -70,6 +70,8 @@ pub enum Tick {
     Weather,
     Calendars,
     Google,
+    /// The window of settings has faded out.
+    AppGone,
     Github,
     Limits,
     /// Has something been changed in Spotify itself?
@@ -227,6 +229,9 @@ pub struct App {
     pub shots: smooth_core::stash::ShotOffers,
     /// What Windows shows the volume in, and whether the pill does it instead.
     bubble: (isize, smooth_core::bubble::Bubble),
+    /// The window of its own has the keyboard, and where it was last.
+    pub in_app: bool,
+    pub app_at: Option<(i32, i32)>,
     /// The last version of a screenshot that is being drawn on.
     pub sketch: Option<u64>,
     /// What is being dragged into another program.
@@ -276,6 +281,7 @@ impl App {
         st.todos = store::load(&file("todos.json"));
         st.own = store::load(&file("events.json"));
         st.google.on = crate::google::connected();
+        st.google.key = crate::google::has_key();
         st.stash = store::load(&file("stash.json"));
         st.screen = store::load(&file("screen.json"));
         st.battery = power::battery();
@@ -303,6 +309,8 @@ impl App {
             host,
             to,
             screens: vec![],
+            in_app: false,
+            app_at: None,
             shown: Shown::default(),
             dirty: topic::ALL,
             timers: vec![],
@@ -485,7 +493,7 @@ impl App {
         self.take_off();
         let at = std::mem::take(&mut self.scrolled);
         if at > 0.0 {
-            if let Some((n, slot)) = self.front() {
+            if let Some((n, slot)) = self.window().map(|n| (n, Slot::Sheet)) {
                 let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
                     let what = s.what.clone();
                     s.page.scroll_to(cx, &what, at)
@@ -523,7 +531,7 @@ impl App {
             _ => None,
         };
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Gpu | Island::Disk | Island::Network);
-        let disk_settings = matches!(self.panel(), Some(What::Settings(Page::Bar))) && self.st.cfg.bar.order.contains(&Island::Disk);
+        let disk_settings = self.shown.app.as_ref().is_some_and(|p| p.what == What::Settings(Page::Bar)) && self.st.cfg.bar.order.contains(&Island::Disk);
         let stats = widget.is_some_and(|i| measured(&i)) || disk_settings || bar && self.st.cfg.bar.order.iter().any(measured);
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
@@ -598,7 +606,7 @@ impl App {
                 };
                 let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
                 let disk_bar = bar && self.st.cfg.bar.order.contains(&Island::Disk);
-                let disk_settings = matches!(self.panel(), Some(What::Settings(Page::Bar))) && self.st.cfg.bar.order.contains(&Island::Disk);
+                let disk_settings = self.shown.app.as_ref().is_some_and(|p| p.what == What::Settings(Page::Bar)) && self.st.cfg.bar.order.contains(&Island::Disk);
                 let ask = StatsAsk {
                     disks: widget == Some(Island::Disk) || disk_bar || disk_settings,
                     disk_activity: widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
@@ -752,8 +760,13 @@ impl App {
             Tick::Save => self.save(),
             Tick::Restyle => self.restyle(),
             Tick::Display => self.rebuild(),
+            Tick::AppGone => {
+                if self.shown.app.is_none() {
+                    self.screens.retain(|s| !s.window);
+                }
+            }
             Tick::Trim => {
-                if self.shown.panel.is_none() {
+                if self.shown.panel.is_none() && self.shown.app.is_none() {
                     self.thin_out();
                     self.gfx.trim();
                     util::give_back();
@@ -774,6 +787,22 @@ impl App {
 
     fn event(&mut self, e: Ev) {
         match e {
+            Ev::Close(h) => {
+                if self.screens.iter().any(|s| s.window && s.show == h) {
+                    self.close_app();
+                }
+            }
+            Ev::Active(h, on) if self.screens.iter().any(|s| s.window && s.show == h) => {
+                self.in_app = on;
+                if !on {
+                    if self.shown.menu.as_ref().is_some_and(|m| m.monitor == WINDOW) {
+                        self.close_menu();
+                    }
+                    // What is typed now goes elsewhere.
+                    self.set_field(None);
+                    self.focus = None;
+                }
+            }
             Ev::Active(h, on) => {
                 if !self.screens.iter().any(|s| s.input == h) {
                     return;
@@ -796,7 +825,7 @@ impl App {
                     if here(&self.shown.menu) {
                         self.close_menu();
                     }
-                    if matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) {
+                    if matches!(self.panel(), Some(What::Welcome(_))) {
                         // What is typed now goes elsewhere.
                         self.set_field(None);
                     }
@@ -1202,12 +1231,12 @@ impl App {
                 let mut soon = None;
                 match news {
                     Heard::Connected => {
-                        st.google = Google { on: true, ..Default::default() };
+                        st.google = Google { on: true, key: true, ..Default::default() };
                         soon = Some(0);
                     }
                     Heard::Out(why) => {
                         crate::google::forget();
-                        st.google = Google { wrong: why, ..Default::default() };
+                        st.google = Google { wrong: why, key: crate::google::has_key(), ..Default::default() };
                     }
                     // Disconnected in the meantime.
                     _ if !st.google.on => {}
@@ -1384,7 +1413,7 @@ impl App {
     }
     fn same_screens(&mut self) -> bool {
         let now = self.monitors();
-        now.len() == self.screens.len() && now.iter().zip(&self.screens).all(|(a, b)| *a == b.m)
+        now.len() == self.screens.iter().filter(|s| !s.window).count() && now.iter().zip(&self.screens).all(|(a, b)| *a == b.m)
     }
     /// Screens came, went or changed size.
     fn rebuild(&mut self) {
@@ -1407,6 +1436,9 @@ impl App {
         self.start_over();
     }
     pub fn start_over(&mut self) {
+        let app = self.shown.app.take();
+        let at = self.window().and_then(|n| self.screens[n].surface(Slot::Sheet)).map_or(0.0, |s| s.page.scrolled());
+        let had = self.in_app;
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
         self.grab = crate::input::Grab::None;
         self.gfx.recover();
@@ -1417,6 +1449,11 @@ impl App {
                 self.reserve();
             }
             self.failed = 0;
+            // It stays where it is while things are tried out in it.
+            if let Some(p) = app {
+                self.open_app(p.what, had);
+                self.scrolled = at;
+            }
         } else {
             self.after(Tick::Display, 2000);
             self.failed += 1;
@@ -1583,7 +1620,7 @@ impl App {
         let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
         let mut covered: Vec<isize> = vec![];
         self.reached.clear();
-        for s in &self.screens {
+        for s in self.screens.iter().filter(|s| !s.window) {
             let reaches = |w: &wins::Win| !w.minimized && wins::reaches(w.hwnd, s.m.id, s.area(&self.st));
             if !self.st.cfg.bar.desktop && self.st.cfg.bar.hide == Hide::Covered && self.st.wins.iter().any(reaches) {
                 self.reached.push(s.m.id);
@@ -1625,10 +1662,6 @@ impl App {
             }
         }
         self.covered = covered;
-        // The settings stay open next to other windows, but not on top of a video.
-        if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && wins::fullscreen(front) == Some(p.monitor)) {
-            self.close(false);
-        }
         let desktop_front = wins::is_desktop(front);
         for s in &mut self.screens {
             s.set_desktop_front(desktop_front);
@@ -1638,6 +1671,9 @@ impl App {
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
         for n in 0..self.screens.len() {
+            if self.screens[n].window {
+                continue;
+            }
             let id = self.screens[n].m.id;
             let full = self.covered.contains(&id) || self.game && self.covered.is_empty();
             self.screens[n].keep_off(&self.st, full);
@@ -1755,11 +1791,14 @@ impl App {
 
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        if matches!(what, What::Settings(_)) {
+            return self.open_app(what, true);
+        }
         self.clear_tray_menu();
         self.close_menu();
         self.cancel(Tick::Unhover);
         // A screen that has just lost its bar cannot show anything.
-        let monitor = monitor.filter(|m| self.screen(*m).is_some()).unwrap_or_else(|| match &self.shown.panel {
+        let monitor = monitor.filter(|m| *m != WINDOW && self.screen(*m).is_some()).unwrap_or_else(|| match &self.shown.panel {
             Some(p) => p.monitor,
             None => self.here(),
         });
@@ -1790,6 +1829,7 @@ impl App {
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.passing = None;
+        self.in_app = false;
         self.shown.tip = None;
         self.st.monitor = monitor;
         self.focus = None;
@@ -1818,6 +1858,59 @@ impl App {
                 }
             }
         }
+    }
+    /// The window of its own, if there is one.
+    pub fn window(&self) -> Option<usize> {
+        self.screens.iter().position(|s| s.window)
+    }
+    /// Open something in a window of its own, or turn to another page of it. `front`: and use it now.
+    fn open_app(&mut self, what: What, front: bool) {
+        // Whatever led here has done its part.
+        self.close(false);
+        self.close_menu();
+        if self.window().is_none() {
+            let here = self.here();
+            let Some(on) = self.screen(here).or(self.screens.first()) else { return };
+            let Ok(mut o) = Overlay::window(&self.gfx, &self.st, on, &what, self.app_at) else { return };
+            let _ = o.restyle(&self.st, self.motion, self.solid(), None);
+            self.screens.push(o);
+            // Its place on the wallpaper.
+            self.wallpaper();
+        }
+        let fresh = self.shown.app.as_ref().is_none_or(|p| p.what != what);
+        self.shown.app = Some(Panel { what: what.clone(), monitor: WINDOW, from: rect(0.0, 0.0, 0.0, 0.0) });
+        self.shown.tip = None;
+        self.focus = None;
+        self.set_field(None);
+        self.in_app = front;
+        if fresh {
+            self.prepare(&what);
+        }
+        self.dirty |= topic::VIEW;
+        if front && !self.run.hands_off {
+            if let Some(h) = self.window().map(|n| self.screens[n].show) {
+                if wins::foreground() != h {
+                    wins::activate(h);
+                    win::focus(h);
+                }
+            }
+        }
+    }
+    pub fn close_app(&mut self) {
+        if self.shown.app.is_none() {
+            return;
+        }
+        if self.shown.menu.as_ref().is_some_and(|m| m.monitor == WINDOW) {
+            self.close_menu();
+        }
+        self.commit_field();
+        self.set_field(None);
+        self.shown.app = None;
+        self.shown.tip = None;
+        (self.focus, self.in_app) = (None, false);
+        self.dirty |= topic::VIEW;
+        self.later(Tick::AppGone, self.motion.popover().as_millis() as u64 + 60);
+        self.later(Tick::Trim, 5000);
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
@@ -1887,6 +1980,7 @@ impl App {
                     self.later(Tick::Stats, 0);
                 }
                 self.st.claude_ready = crate::install::claude_ready();
+                self.st.google.key = crate::google::has_key();
             }
             _ => {}
         }
@@ -1900,8 +1994,10 @@ impl App {
         if p.what == What::Switcher {
             self.clear_switch();
         }
-        self.commit_field();
-        self.set_field(None);
+        if !self.in_app {
+            self.commit_field();
+            self.set_field(None);
+        }
         self.forget_password();
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
             self.set(|c| c.general.welcomed = true);
@@ -1945,7 +2041,7 @@ impl App {
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
         self.dirty |= topic::VIEW;
         if !self.run.hands_off {
-            if let Some(h) = self.screen(monitor).map(|s| s.input) {
+            if let Some(h) = self.screen(monitor).map(|s| s.keys()) {
                 if wins::foreground() != h {
                     self.before = wins::foreground();
                     win::focus(h);
@@ -2276,10 +2372,7 @@ impl App {
         }
         if was.general.size != now.general.size || was.bar.edge != now.bar.edge || !self.same_screens() {
             let open = self.shown.panel.clone();
-            let at = self.front().and_then(|(n, slot)| self.screens[n].surface(slot)).map_or(0.0, |s| s.page.scrolled());
             self.start_over();
-            self.scrolled = at;
-            // Stay in the settings while trying things out.
             if let Some(p) = open {
                 self.open(p.what, Some(p.monitor), None);
             }

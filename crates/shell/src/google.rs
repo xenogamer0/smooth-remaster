@@ -14,7 +14,11 @@ use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-pub const HELP: &str = "https://github.com/xenogamer0/smooth-remaster#google-calendar";
+/// The guide, in the language in use where there is one.
+pub fn help() -> String {
+    let page = if smooth_core::i18n::language_code() == "pt" { "google-agenda.pt-BR.md" } else { "google-calendar.md" };
+    format!("https://github.com/xenogamer0/smooth-remaster/blob/main/docs/{page}")
+}
 const FORM: &str = "Content-Type: application/x-www-form-urlencoded\r\n";
 /// How long the browser may take to come back.
 const PATIENCE: Duration = Duration::from_secs(300);
@@ -52,8 +56,29 @@ pub fn forget() {
     *ACCESS.lock().unwrap() = None;
     let _ = std::fs::remove_file(key_file());
 }
+/// What Google knows the program by. Everybody makes one of their own; none comes with the program.
+fn own_key() -> PathBuf {
+    root_dir().join("google.json")
+}
 fn client() -> Option<Client> {
-    Client::read(&std::fs::read_to_string(root_dir().join("google.json")).ok()?)
+    Client::read(&std::fs::read_to_string(own_key()).ok()?)
+}
+pub fn has_key() -> bool {
+    client().is_some()
+}
+/// Takes the newest key among the downloads.
+pub fn take_key() -> bool {
+    let Some(dir) = util::downloads().and_then(|d| std::fs::read_dir(d).ok()) else { return false };
+    let named = |p: &PathBuf| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("client_secret") && n.to_string_lossy().ends_with(".json"));
+    let mut found: Vec<_> = dir.flatten().map(|e| e.path()).filter(named).filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p))).collect();
+    found.sort();
+    let text = found.into_iter().rev().filter_map(|(_, p)| std::fs::read_to_string(p).ok()).find(|t| Client::read(t).is_some());
+    text.is_some_and(|t| write_atomic(&own_key(), t.as_bytes()).is_ok())
+}
+/// Forgets the key and what was opened with it.
+pub fn forget_key() {
+    forget();
+    let _ = std::fs::remove_file(own_key());
 }
 fn keep(token: String, seconds: u64) {
     *ACCESS.lock().unwrap() = Some((token, Instant::now() + Duration::from_secs(seconds.saturating_sub(120))));

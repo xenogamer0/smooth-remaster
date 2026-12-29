@@ -64,6 +64,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
     let mut a = a.inset(26.0, 16.0);
     let mut head = a.cut_top(42.0);
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
+    ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::MINIMIZE, tr("Minimize"), Act::Minimize);
     ui.text(page(p).1, head, 20.0, 600, c.text);
     a.cut_top(8.0);
     // Measure the page by laying it out without painting.
@@ -591,8 +592,26 @@ fn rows(l: &mut List, p: Page) {
                 (_, true) => tr("Waiting for you in the browser"),
                 _ => tr("What you add here goes there, and the other way round"),
             };
-            l.button(tr("Google Calendar"), sub, if g.on { tr("Disconnect") } else { tr("Connect") }, Act::Google(!g.on));
+            if g.on || g.key {
+                l.button(tr("Google Calendar"), sub, if g.on { tr("Disconnect") } else { tr("Connect") }, Act::Google(!g.on));
+            }
+            if g.key && !g.on {
+                l.button(tr("Your Google key"), tr("It stays on this PC"), tr("Remove"), Act::GoogleKey(false));
+            }
             l.field(tr("Add a calendar"), tr("Private .ics address from Google, Outlook or Apple"), Field::Calendar, "https://…");
+            if !st.google.on && !st.google.key {
+                l.section(tr("Set up Google Calendar"));
+                l.note(tr("Google wants everyone to use a key of their own. It is free, takes a few minutes, and you do it once. The key stays on this PC."));
+                let open = |l: &mut List, title: &str, sub: &str, url: &str| l.button(title, sub, tr("Open"), Act::Url(url.into()));
+                open(l, tr("1. Create a project"), tr("Sign in with your Google account; any name will do"), "https://console.cloud.google.com/projectcreate");
+                open(l, tr("2. Turn on the calendar"), tr("Choose your project at the top and press Enable"), "https://console.cloud.google.com/apis/library/calendar-json.googleapis.com");
+                open(l, tr("3. Say who will use it"), tr("Get started: a name, your e-mail, External"), "https://console.cloud.google.com/auth/branding");
+                open(l, tr("4. Publish it"), tr("Press Publish app, or Google asks again every week"), "https://console.cloud.google.com/auth/audience");
+                open(l, tr("5. Create the key"), tr("Create client, Desktop app, then download the JSON"), "https://console.cloud.google.com/auth/clients");
+                let sub = if st.google.wrong.is_empty() { tr("Takes the file from your downloads and opens the browser") } else { st.google.wrong.as_str() };
+                l.button(tr("6. Connect"), sub, tr("Connect"), Act::GoogleKey(true));
+                open(l, tr("Need help?"), tr("The same steps, explained one by one"), &crate::google::help());
+            }
             l.section(tr("Accounts"));
             l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
         }

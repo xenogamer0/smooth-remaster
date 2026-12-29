@@ -206,6 +206,10 @@ pub enum Act {
     EventDelete(Mine),
     /// Connect Google Calendar, or let go of it.
     Google(bool),
+    /// Take the newest key from the downloads, or forget the one that is there.
+    GoogleKey(bool),
+    /// The window of settings goes to the taskbar.
+    Minimize,
     Field(Field),
     Submit(Field),
     Slide(Slide),
@@ -365,6 +369,8 @@ pub enum Mine {
 #[derive(Default)]
 pub struct Google {
     pub on: bool,
+    /// The key Google asks every program for is there.
+    pub key: bool,
     /// The browser is asking the user.
     pub waiting: bool,
     pub busy: bool,

@@ -41,6 +41,8 @@ pub enum Grab {
     Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
+    /// Our own window, and where on it the pointer holds it.
+    Shift(i32, i32),
 }
 
 /// Pointer travel that turns a click into a drag.
@@ -54,7 +56,7 @@ const NOTCH: f32 = 92.0;
 
 impl App {
     fn index(&self, win: isize) -> Option<usize> {
-        self.screens.iter().position(|s| s.input == win)
+        self.screens.iter().position(|s| s.input == win || s.window && s.show == win)
     }
 
     pub fn input(&mut self, e: Ev) {
@@ -107,6 +109,9 @@ impl App {
         }
         if matches!(self.grab, Grab::Window) {
             return self.haul();
+        }
+        if let Grab::Shift(dx, dy) = self.grab {
+            return self.screens[n].move_to(sx - dx, sy - dy);
         }
         self.at_the_edge(n);
         let (x, y) = self.screens[n].desktop_point(sx, sy);
@@ -176,7 +181,7 @@ impl App {
                 let i = *i;
                 self.drag_island(n, i, x);
             }
-            Grab::Window => {}
+            Grab::Window | Grab::Shift(..) => {}
         }
     }
 
@@ -350,6 +355,14 @@ impl App {
             win::capture(None);
             return self.let_go();
         }
+        // A click brings a window to the front.
+        if self.screens[n].window {
+            self.in_app = true;
+            let keys = self.screens[n].keys();
+            if !self.run.hands_off && wins::foreground() != keys {
+                win::focus(keys);
+            }
+        }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         self.point(n, Some((x, y)));
         self.hide_tip();
@@ -367,6 +380,12 @@ impl App {
                 self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
             } else {
                 self.set_field(self.home_field());
+                // Wherever there is nothing to press, a window can be taken and moved.
+                if self.screens[n].window && slot == Slot::Sheet && button == Button::Left {
+                    let m = &self.screens[n].m;
+                    self.grab = Grab::Shift(sx - m.x, sy - m.y);
+                    win::capture(Some(h));
+                }
             }
             return;
         };
@@ -380,7 +399,7 @@ impl App {
             self.keep_open(h);
         }
         // Back from another window to one of ours that stayed open.
-        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) && wins::foreground() != h {
+        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Welcome(_))) && !self.screens[n].window && wins::foreground() != h {
             self.keep_open(h);
         }
         win::capture(Some(h));
@@ -487,6 +506,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => self.drop_window(),
+            Grab::Shift(..) => self.shifted(),
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -518,7 +538,15 @@ impl App {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
             }
+            Grab::Shift(..) => self.shifted(),
             Grab::Text(..) => {}
+        }
+    }
+    /// Our window has a new place, which it keeps when it is opened again.
+    fn shifted(&mut self) {
+        if let Some(n) = self.window() {
+            self.app_at = Some((self.screens[n].m.x, self.screens[n].m.y));
+            self.wallpaper();
         }
     }
 
@@ -724,7 +752,7 @@ impl App {
             }
         }
         if let Some((n, _)) = self.front() {
-            win::cancel_ime(self.screens[n].input);
+            win::cancel_ime(self.screens[n].keys());
         }
     }
     pub fn set_field(&mut self, f: Option<Field>) {
@@ -854,7 +882,7 @@ impl App {
             return;
         }
         let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
-        if self.shown.panel.is_none() && self.shown.menu.is_none() {
+        if self.shown.panel.is_none() && self.shown.menu.is_none() && !self.in_app {
             return;
         }
         let menu = self.shown.menu.is_some();
@@ -873,6 +901,8 @@ impl App {
                         self.forget_password();
                         self.dirty |= topic::VIEW;
                     }
+                    Some(_) if self.in_app => self.set_field(None),
+                    _ if self.in_app => self.close_app(),
                     _ => self.close(true),
                 }
                 return;
@@ -929,13 +959,14 @@ impl App {
     }
     /// An action started from the keyboard happens on the open panel.
     pub fn keyboard(&self) -> At {
-        let monitor = self.shown.panel.as_ref().map_or(self.st.monitor, |p| p.monitor);
+        let monitor = if self.in_app { crate::overlay::WINDOW } else { self.shown.panel.as_ref().map_or(self.st.monitor, |p| p.monitor) };
         let r = self.screens.iter().find(|s| s.m.id == monitor).and_then(|s| s.island(Island::Pill)).unwrap_or_default();
         At { monitor, slot: Slot::Pop, from: r, x: r.cx(), y: r.y }
     }
     /// The surface that has the keyboard.
     pub fn front(&self) -> Option<(usize, Slot)> {
-        let p = self.shown.menu.as_ref().or(self.shown.panel.as_ref())?;
+        let open = if self.in_app { &self.shown.app } else { &self.shown.panel };
+        let p = self.shown.menu.as_ref().or(open.as_ref())?;
         let n = self.screens.iter().position(|s| s.m.id == p.monitor)?;
         let slot = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some());
         Some((n, slot.or_else(|| crate::overlay::grows_from(&self.st, &p.what).map(Slot::Bar))?))
@@ -1077,7 +1108,8 @@ impl App {
                 let s = &self.screens[n];
                 if let Some(r) = s.surface(slot).and_then(|f| Some(f.page.caret()?.offset(f.rect.x, f.rect.y))) {
                     let r = crate::surface::px(r, s.scale);
-                    win::caret(s.input, r.x as i32 - s.input_bounds.0, r.y as i32 - s.input_bounds.1, r.h as i32);
+                    let from = if s.window { (0, 0) } else { (s.input_bounds.0, s.input_bounds.1) };
+                    win::caret(s.keys(), r.x as i32 - from.0, r.y as i32 - from.1, r.h as i32);
                 }
             }
         }

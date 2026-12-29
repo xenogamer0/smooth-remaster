@@ -81,10 +81,11 @@ fn on_taskbar(h: HWND) -> bool {
             return false;
         }
         let ex = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
-        if click_through(ex) {
+        let forced = ex.contains(WS_EX_APPWINDOW);
+        // Our own window of settings leaves the clicks to a second one above it.
+        if click_through(ex) && !forced {
             return false;
         }
-        let forced = ex.contains(WS_EX_APPWINDOW);
         if !forced && (ex.contains(WS_EX_TOOLWINDOW) || ex.contains(WS_EX_NOACTIVATE) || GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid())) {
             return false;
         }

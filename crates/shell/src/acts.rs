@@ -60,7 +60,13 @@ impl App {
                     self.open(w, Some(at.monitor), from)
                 }
             }
+            Act::Close if at.monitor == crate::overlay::WINDOW => self.close_app(),
             Act::Close => self.close(true),
+            Act::Minimize => {
+                if let Some(n) = self.window() {
+                    wins::minimize(self.screens[n].show);
+                }
+            }
 
             Act::App(id) => self.app(&id, at.monitor),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
@@ -268,17 +274,27 @@ impl App {
                 self.events_changed();
             }
             Act::Google(on) => {
-                self.st.google = Google::default();
+                self.st.google = Google { key: crate::google::has_key(), ..Default::default() };
                 if !on {
                     crate::google::forget();
                 } else if crate::google::connect(&self.link) {
                     self.st.google.waiting = true;
                 } else {
                     self.st.google.wrong = tr("Google Calendar needs a google.json file").into();
-                    util::thread("open", || {
-                        util::open(crate::google::HELP);
-                    });
                 }
+                self.dirty |= topic::AGENDA | topic::VIEW;
+            }
+            Act::GoogleKey(true) => {
+                if crate::google::take_key() {
+                    self.act(Act::Google(true), at);
+                } else {
+                    self.st.google.wrong = tr("No key from Google in your downloads yet").into();
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::GoogleKey(false) => {
+                crate::google::forget_key();
+                self.st.google = Google::default();
                 self.dirty |= topic::AGENDA | topic::VIEW;
             }
             Act::Field(f) => self.set_field(Some(f)),

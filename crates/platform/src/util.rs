@@ -55,6 +55,11 @@ pub fn root_dir() -> PathBuf {
     base.join(smooth_core::APP)
 }
 
+/// Where browsers put what they download.
+pub fn downloads() -> Option<PathBuf> {
+    unsafe { SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None) }.ok().map(|p| take(p).into())
+}
+
 pub fn role_dir(r: Role) -> PathBuf {
     let root = root_dir();
     match r {
@@ -272,6 +277,9 @@ pub fn cursor() -> (i32, i32) {
 /// Whether a key was pressed since this was last asked, whoever has the keyboard.
 pub fn pressed(k: VIRTUAL_KEY) -> bool {
     unsafe { GetAsyncKeyState(k.0 as i32) != 0 }
+}
+pub fn on_a_monitor(x: i32, y: i32) -> bool {
+    unsafe { !MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL).is_invalid() }
 }
 pub fn monitor_at(x: i32, y: i32) -> isize {
     unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST).0 as isize }

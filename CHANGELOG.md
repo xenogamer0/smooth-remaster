@@ -8,7 +8,12 @@ those who use Smooth: what they will notice, in plain words.
 ### New
 
 - The agenda keeps in step with Google Calendar: what you add here goes there, and what is there shows up here. Settings →
-  Weather and accounts → Calendars. The README explains the file Google asks for.
+  Weather and accounts takes you through it from the start.
+
+### Better
+
+- The settings are a window like any other: on the taskbar, behind what you put in front of them, and you can move and
+  minimise them. They stay open while you use the bar.
 
 ## Smooth Remaster 4 (on Smooth 0.6.0)
 

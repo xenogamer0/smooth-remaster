@@ -63,15 +63,7 @@ To build it, install [Rust](https://rustup.rs) and the Visual Studio C++ build t
 
 What you add to the agenda goes to your main Google calendar, and the events of the calendars you have ticked there show up here. Events are checked about every five minutes, and when you open the home panel. Only events made in Smooth Remaster can be deleted from it.
 
-Google asks every program to be registered, so you need a file of your own once:
-
-1. In the [Google Cloud console](https://console.cloud.google.com), create a project and enable the *Google Calendar API*.
-2. Set up the consent screen for yourself, and publish it: while it is in testing, Google ends the access after seven days.
-3. Under *Credentials*, create an OAuth client of the type *Desktop app* and download its JSON file.
-4. Save it as `%LOCALAPPDATA%\Smooth Remaster\google.json`.
-5. *Settings → Weather and accounts → Calendars → Google Calendar → Connect*, and say yes in the browser.
-
-*Disconnect* throws the key away on this PC. To take the access back at Google too, use the [connections of your account](https://myaccount.google.com/connections).
+Google asks for a key for this, and everyone makes a key of their own: none comes with the program. The settings take you through it, and here is the same step by step: [English](docs/google-calendar.md), [português](docs/google-agenda.pt-BR.md).
 
 ## Privacy
 

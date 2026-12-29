@@ -141,7 +141,13 @@ pub fn publish(a: &App) {
         }
         (s.input, Rc::new(out))
     });
-    let all: HashMap<_, _> = all.collect();
+    let mut all: HashMap<_, _> = all.collect();
+    // The one with the keyboard is asked too.
+    for s in a.screens.iter().filter(|s| s.window) {
+        if let Some(x) = all.get(&s.input).cloned() {
+            all.insert(s.show, x);
+        }
+    }
     SNAPS.set(all);
     // The keyboard stays in the field while the arrows move through a list: say what is chosen.
     let chosen = match a.panel() {

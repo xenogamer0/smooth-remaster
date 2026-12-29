@@ -22,6 +22,11 @@ use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::*;
 
+/// The "screen" of the window that stands on its own.
+pub const WINDOW: isize = -1;
+/// Room around its glass, for the shadow.
+const AROUND: f32 = 45.0;
+
 /// Something open on a screen.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Panel {
@@ -110,6 +115,8 @@ impl Side {
 #[derive(Default, Clone)]
 pub struct Shown {
     pub panel: Option<Panel>,
+    /// What stands in a window of its own.
+    pub app: Option<Panel>,
     pub menu: Option<Panel>,
     pub tip: Option<Panel>,
     /// The colour preview outlives hover and the bar itself.
@@ -137,6 +144,8 @@ pub struct Overlay {
     pub input_bounds: (i32, i32, i32, i32),
     gfx: Rc<Gfx>,
     _target: DesktopWindowTarget,
+    /// Not a screen, but a window among those of other programs.
+    pub window: bool,
     /// The islands, and what opens above them.
     bars: ContainerVisual,
     panels: ContainerVisual,
@@ -183,12 +192,41 @@ pub struct Overlay {
 impl Overlay {
     pub fn new(gfx: &Rc<Gfx>, st: &State, m: &Monitor) -> Result<Overlay> {
         let (show, input) = win::pair(m.x, m.y, m.w, m.h)?;
-        Self::inside(gfx, st, m, show, input).inspect_err(|_| {
+        Self::inside(gfx, st, m, show, input, false).inspect_err(|_| {
             win::destroy(input);
             win::destroy(show);
         })
     }
-    fn inside(gfx: &Rc<Gfx>, st: &State, m: &Monitor, show: isize, input: isize) -> Result<Overlay> {
+    /// A window of its own for something, on this screen, where it was before if that can still be seen.
+    pub fn window(gfx: &Rc<Gfx>, st: &State, on: &Overlay, what: &What, at: Option<(i32, i32)>) -> Result<Overlay> {
+        let size = views::size(st, &gfx.shared, on.ctx, what);
+        let px = |v: f32| ((v + 2.0 * AROUND) * on.scale).round() as i32;
+        let (w, h) = (px(size.0), px(size.1));
+        let middle = (on.m.x + (on.m.w - w) / 2, on.m.y + (on.m.h - h) / 2);
+        let (x, y) = at.filter(|(x, y)| smooth_platform::util::on_a_monitor(x + w / 2, y + px(0.0))).unwrap_or(middle);
+        let m = Monitor { id: WINDOW, name: String::new(), x, y, w, h, primary: false, scale: on.m.scale };
+        let (show, input) = win::app(x, y, w, h, &format!("{} - {}", views::title(st, what), smooth_core::APP))?;
+        Self::inside(gfx, st, &m, show, input, true).inspect_err(|_| {
+            win::destroy(input);
+            win::destroy(show);
+        })
+    }
+    /// The window that has the keyboard while this is used.
+    pub fn keys(&self) -> isize {
+        if self.window {
+            self.show
+        } else {
+            self.input
+        }
+    }
+    /// Take the window to another place.
+    pub fn move_to(&mut self, x: i32, y: i32) {
+        (self.m.x, self.m.y) = (x, y);
+        let b = self.input_bounds;
+        win::place(self.show, x, y, self.m.w, self.m.h);
+        win::place(self.input, x + b.0, y + b.1, b.2, b.3);
+    }
+    fn inside(gfx: &Rc<Gfx>, st: &State, m: &Monitor, show: isize, input: isize, window: bool) -> Result<Overlay> {
         let scale = m.scale * st.cfg.general.size.factor();
         let c = &gfx.compositor;
         // Not the topmost layer: live pictures of windows go above it.
@@ -210,6 +248,7 @@ impl Overlay {
             input_bounds: (0, 0, 1, 1),
             gfx: gfx.clone(),
             _target: target,
+            window,
             bars,
             panels,
             touch,
@@ -289,7 +328,7 @@ impl Overlay {
 
     /// Keep maximised windows off the bar.
     pub fn reserve(&mut self, st: &State, on: bool) {
-        if !on {
+        if !on || self.window {
             self.strip = None;
             self.strip_at = None;
             return;
@@ -327,9 +366,9 @@ impl Overlay {
         self.desktop = st.cfg.bar.desktop;
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
-        let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
+        let (panel, menu, tip) = (if self.window { shown.app.clone() } else { mine(&shown.panel) }, mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
         let grown = panel.as_ref().and_then(|p| Some((grows_from(st, &p.what)?, views::size(st, &sh, self.ctx, &p.what))));
-        let mut places = layout::islands(st, &sh, &mut self.ctx, grown);
+        let mut places = if self.window { vec![] } else { layout::islands(st, &sh, &mut self.ctx, grown) };
         // Adding a pin changes the width of the whole bar. Keep the switches under the pointer.
         if matches!(panel.as_ref().map(|p| &p.what), Some(What::Quick(Quick::Tray))) {
             let old = self.surface(Slot::Bar(Island::Status)).filter(|s| s.what == What::Quick(Quick::Tray));
@@ -418,6 +457,7 @@ impl Overlay {
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
+                _ if self.window && p.monitor == WINDOW && in_the_middle(&p.what) => rect(AROUND, AROUND, s.0, s.1),
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
@@ -474,12 +514,12 @@ impl Overlay {
         (r.right() > 0.0 && r.x < self.ctx.w && r.bottom() > 0.0 && r.y < self.ctx.h).then_some(r)
     }
     pub fn concerns(&self, c: &Cargo) -> bool {
-        c.to.is_some_and(|l| l.monitor == self.m.id) || self.card(c).is_some()
+        !self.window && (c.to.is_some_and(|l| l.monitor == self.m.id) || self.card(c).is_some())
     }
     /// The pointer moves with a window, or without one again. Screens next to each other each show
     /// their part of the picture.
     pub fn haul(&mut self, st: &State, motion: Motion, cargo: Option<&Cargo>, dirty: u32) -> Result<()> {
-        if cargo.is_none() && self.cargo.is_none() && self.target.is_none() {
+        if self.window || cargo.is_none() && self.cargo.is_none() && self.target.is_none() {
             return Ok(());
         }
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
@@ -761,6 +801,9 @@ impl Overlay {
 
     /// Step aside, or come back. `from`: where along the bar the pointer is, if it is on this screen.
     pub fn step_aside(&mut self, st: &State, motion: Motion, side: Side, from: Option<f32>) {
+        if self.window {
+            return;
+        }
         let was = std::mem::replace(&mut self.side, side);
         if was == side {
             return;
@@ -815,7 +858,7 @@ impl Overlay {
     pub fn touches(&self, (w, h): (f32, f32), at: (i32, i32)) -> bool {
         // As it leans, it takes a little more.
         let (x, y, r) = (at.0 - self.m.x, at.1 - self.m.y, (w.max(h) * self.scale) as i32 + 40);
-        x > -r && x < self.m.w + r && y > -r && y < self.m.h + r
+        !self.window && x > -r && x < self.m.w + r && y > -r && y < self.m.h + r
     }
     /// Something of the stash hangs on the pointer. Screens next to each other show their part of it.
     pub fn hold(&mut self, motion: Motion, b: &Bitmap, size: (f32, f32), at: (i32, i32), lean: f32) -> Result<()> {
@@ -882,7 +925,9 @@ impl Overlay {
     }
     /// For games: not even the thread at the edge stays.
     pub fn vanish(&self, gone: bool) {
-        win::visible(self.input, !gone);
+        if !self.window {
+            win::visible(self.input, !gone);
+        }
     }
 
     /// Finish what was scheduled. Returns when to look again.
@@ -965,6 +1010,10 @@ impl Overlay {
         self.apply_layer(true);
     }
     fn apply_layer(&mut self, force: bool) {
+        // It takes its turn like any other.
+        if self.window {
+            return;
+        }
         let top = self.want_top();
         if !force && self.topmost == Some(top) {
             return;

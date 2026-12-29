@@ -45,6 +45,8 @@ pub enum Ev {
     Char(char),
     Ime(Ime),
     Active(isize, bool),
+    /// Alt+F4, or closed from the taskbar.
+    Close(isize),
     /// The shell hook: code and window.
     Shell(u32, isize),
     Clipboard,
@@ -127,6 +129,11 @@ fn call_message() -> u32 {
     unsafe { RegisterWindowMessageW(w!("SmoothRemasterShellCall")) }
 }
 
+/// Whether it is a window like that of any program, not a part of the bar.
+fn is_app(h: HWND) -> bool {
+    unsafe { WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32).contains(WS_EX_APPWINDOW) }
+}
+
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         let me = id(h);
@@ -186,6 +193,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 return LRESULT(1);
             }
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+            WM_SYSKEYDOWN if w.0 as u16 == VK_F4.0 && is_app(h) => push(Ev::Close(me)),
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 // Keys consumed by an input method arrive as VK_PROCESSKEY; do not fire shell shortcuts for them.
                 if w.0 as u16 != VK_PROCESSKEY.0 {
@@ -196,6 +204,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     return LRESULT(0);
                 }
             }
+            WM_CLOSE if is_app(h) => push(Ev::Close(me)),
+            // Alt alone must not open a menu there either.
+            WM_SYSCOMMAND if is_app(h) && w.0 as u32 & 0xfff0 != SC_KEYMENU => return DefWindowProcW(h, m, w, l),
             WM_SYSCOMMAND | WM_CLOSE => return LRESULT(0),
             WM_IME_SETCONTEXT => {
                 // We draw the composition string inline; keep only the candidate list window.
@@ -342,6 +353,32 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
             let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
             // Neither shows up in Win+Tab, and "show desktop" leaves them alone.
             let _ = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
+        }
+        Ok((id(show), id(input)))
+    }
+}
+/// A pair like that for a window of its own, as other programs have: on the taskbar, behind whatever is in front of it.
+/// The one that takes the clicks belongs to the other, so it is always right above it, and leaves and returns with it.
+pub fn app(x: i32, y: i32, w: i32, h: i32, title: &str) -> Result<(isize, isize)> {
+    unsafe {
+        let hi = GetModuleHandleW(None)?;
+        let ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW | WS_EX_TRANSPARENT | WS_EX_LAYERED;
+        let show = CreateWindowExW(ex, CLASS, &HSTRING::from(title), WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX, x, y, w, h, None, None, Some(hi.into()), None)?;
+        let _ = SetLayeredWindowAttributes(show, COLORREF(0), 255, LWA_ALPHA);
+        let ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        let input = CreateWindowExW(ex, CLASS, &HSTRING::from(smooth_core::APP), WS_POPUP, x, y, 1, 1, Some(show), None, Some(hi.into()), None).inspect_err(|_| destroy(id(show)))?;
+        SetWindowRgn(input, Some(CreateRectRgn(0, 0, 0, 0)), false);
+        for h in [show, input] {
+            let on = BOOL(1);
+            use windows::Win32::Graphics::Dwm::*;
+            let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
+        }
+        // The icon of the program is its first one.
+        for (kind, size) in [(ICON_BIG, SM_CXICON), (ICON_SMALL, SM_CXSMICON)] {
+            let px = GetSystemMetrics(size);
+            if let Ok(i) = LoadImageW(Some(hi.into()), PCWSTR(1 as _), IMAGE_ICON, px, px, LR_SHARED) {
+                SendMessageW(show, WM_SETICON, Some(WPARAM(kind as usize)), Some(LPARAM(i.0 as isize)));
+            }
         }
         Ok((id(show), id(input)))
     }
