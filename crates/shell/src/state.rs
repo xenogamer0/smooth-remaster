@@ -2,7 +2,7 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island, Place};
+use smooth_core::config::{Agents, AppsOn, Config, Island, Place, Role};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -448,6 +448,17 @@ pub struct State {
 }
 
 impl State {
+    /// Whether a bar of ours stands in for the taskbar, and what changes that. The one on top cannot do it alone:
+    /// without the bar below there would be no Start and no open apps.
+    pub fn replaces_taskbar(&self) -> (bool, Act) {
+        match os::util::role() {
+            Role::Top => {
+                let on = self.place == Place::Both;
+                (on, Act::Place(if on { Place::Top } else { Place::Both }))
+            }
+            Role::Taskbar => (self.cfg.general.replace_taskbar, Act::Set(Rc::new(|c| c.general.replace_taskbar ^= true))),
+        }
+    }
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();

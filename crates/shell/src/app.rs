@@ -11,7 +11,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
+use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Role, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
@@ -248,7 +248,14 @@ fn power_source_changed(before: Option<power::Battery>, after: Option<power::Bat
 impl App {
     pub fn new(run: Run) -> Result<App> {
         let _ = std::fs::create_dir_all(util::data_dir());
-        let cfg = Config::load_for(&file("config.toml"), util::role());
+        let mut cfg = Config::load_for(&file("config.toml"), util::role());
+        match util::role() {
+            // Only the bar that takes its place may hide the taskbar.
+            Role::Top => cfg.general.replace_taskbar = false,
+            // The first time, it looks like the one that is there already.
+            Role::Taskbar if !file("config.toml").exists() => cfg.look_like(&Config::load(&util::role_dir(Role::Top).join("config.toml"))),
+            Role::Taskbar => {}
+        }
         let look = util::system_look();
         win::register()?;
         let host = win::host()?;
@@ -618,7 +625,8 @@ impl App {
                 self.look_around();
                 self.after(Tick::Look, 2000);
             }
-            Tick::Cover => taskbar::cover_again(),
+            // Only out of sight: telling Explorer again that it hides itself makes it show the ones on other screens.
+            Tick::Cover => taskbar::cover(),
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
                 if self.soft {

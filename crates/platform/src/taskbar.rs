@@ -147,12 +147,51 @@ pub fn cover() {
     if RETURNED.load(SeqCst) || !hidden() {
         return;
     }
+    let mut stubborn = false;
     for h in explorer_bars() {
         unsafe {
-            if IsWindowVisible(h).as_bool() {
+            if IsWindowVisible(h).as_bool() && !veiled(h) {
                 // Not waiting: if Explorer hangs, the bar must not hang with it.
                 let _ = ShowWindowAsync(h, SW_HIDE);
+                stubborn |= secondary(h);
             }
+        }
+    }
+    if stubborn {
+        ask(|| {
+            for h in explorer_bars() {
+                if !RETURNED.load(SeqCst) && secondary(h) {
+                    veil(h, true);
+                }
+            }
+        });
+    }
+}
+
+fn secondary(h: HWND) -> bool {
+    let mut b = [0u16; 32];
+    let n = unsafe { GetClassNameW(h, &mut b) } as usize;
+    String::from_utf16_lossy(&b[..n]) == "Shell_SecondaryTrayWnd"
+}
+/// How a veiled window is told from others. Explorer uses neither for its taskbars.
+const VEIL: isize = (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) as isize;
+fn veiled(h: HWND) -> bool {
+    unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) & VEIL == VEIL }
+}
+/// The taskbars of other screens: while something is docked to their edge, Explorer shows them as often as they are
+/// hidden. So they become clear and let the pointer through, and it does not matter any more.
+fn veil(h: HWND, on: bool) {
+    unsafe {
+        let style = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        if on == (style & VEIL == VEIL) {
+            return;
+        }
+        if on {
+            SetWindowLongPtrW(h, GWL_EXSTYLE, style | VEIL);
+            let _ = SetLayeredWindowAttributes(h, COLORREF(0), 0, LWA_ALPHA);
+        } else {
+            let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA);
+            SetWindowLongPtrW(h, GWL_EXSTYLE, style & !VEIL);
         }
     }
 }
@@ -182,6 +221,7 @@ pub fn restore() {
         return;
     }
     RETURNED.store(true, SeqCst);
+    bars.iter().for_each(|h| veil(*h, false));
     let show = || {
         for h in &bars {
             unsafe {

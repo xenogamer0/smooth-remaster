@@ -566,6 +566,13 @@ impl Config {
         c.home.notifications = true;
         c
     }
+    /// Take over what belongs to the person and not to the bar: language, size, colours.
+    pub fn look_like(&mut self, other: &Config) {
+        let (g, o) = (&mut self.general, &other.general);
+        (g.language, g.name, g.size, g.clock, g.week_starts_monday) = (o.language.clone(), o.name.clone(), o.size, o.clock, o.week_starts_monday);
+        self.look = other.look.clone();
+        self.weather = other.weather.clone();
+    }
     pub fn load(path: &Path) -> Config {
         Self::load_for(path, Role::Top)
     }
@@ -599,6 +606,16 @@ mod tests {
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert!(saved.bar.middle_click_closes);
         assert!(!saved.bar.magnify);
+    }
+
+    #[test]
+    fn the_second_bar_takes_the_look_and_keeps_its_place() {
+        let mut top = Config::default();
+        (top.general.language, top.look.accent) = ("pt".into(), "#ff8866".into());
+        let mut bar = Config::taskbar();
+        bar.look_like(&top);
+        assert_eq!((bar.general.language.as_str(), &bar.look), ("pt", &top.look));
+        assert!(bar.general.replace_taskbar && !bar.bar.desktop && bar.bar.edge == Edge::Bottom);
     }
 
     #[test]
