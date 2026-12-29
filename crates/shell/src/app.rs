@@ -1937,6 +1937,7 @@ impl App {
             What::Clips => self.open_clips(),
             What::Home => {
                 self.st.day = self.st.today();
+                self.st.agenda_at = None;
                 self.st.now = util::local_now();
                 if self.st.google.synced.is_some_and(|t| t.elapsed() > Duration::from_secs(30)) {
                     self.later(Tick::Google, 0);

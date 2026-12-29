@@ -11,6 +11,9 @@ use smooth_core::{rect, Rect};
 const W: f32 = 456.0;
 const PAD: f32 = 18.0;
 const LIST: f32 = 186.0;
+/// How many lines of the agenda are shown at once, and how tall is the line that leads to the others.
+pub const LINES: usize = 4;
+const MORE: f32 = 30.0;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
@@ -34,7 +37,15 @@ fn agenda_height(st: &State) -> f32 {
     if n == 0 {
         40.0
     } else {
-        n.min(4) as f32 * 40.0
+        n.min(LINES) as f32 * 40.0 + if n > LINES { MORE } else { 0.0 }
+    }
+}
+/// How much of the bottom of the panel belongs to the agenda.
+pub fn agenda_part(st: &State) -> f32 {
+    if st.cfg.home.calendar {
+        agenda_height(st) + 8.0 + 40.0 + PAD
+    } else {
+        0.0
     }
 }
 
@@ -417,7 +428,8 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
         let why = if st.google.on && !st.google.wrong.is_empty() { st.google.wrong.as_str() } else { tr("Nothing planned") };
         ui.text(why, a.cut_top(40.0).inset(4.0, 0.0), 13.0, 400, c.dim);
     }
-    for (i, (start, end, title, place, own)) in list.iter().take(4).enumerate() {
+    let from = st.agenda_from(LINES);
+    for (start, end, title, place, own) in list.iter().skip(from).take(LINES) {
         let mut r = a.cut_top(40.0).inset(0.0, 2.0);
         ui.p.fill(r, 11.0, c.card);
         let all_day = end - start >= 86400 || minutes(*start) == 0 && (matches!(own, Some(Mine::Here(_))) || end > start && minutes(*end) == 0);
@@ -429,14 +441,17 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
         if let Some(k) = own {
             ui.icon_button(r.cut_right(32.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::EventDelete(k.clone()));
         }
-        if i == 3 && list.len() > 4 {
-            ui.right(&format!("+{}", list.len() - 4), r.cut_right(34.0).inset(6.0, 0.0), 12.0, 600, c.dim);
-        }
         let w = ui.p.measure(title, 13.0, 400).min(r.w);
         ui.text(title, r, 13.0, 400, if past { c.dim } else { c.text });
         if !place.is_empty() && r.w - w > 60.0 {
             ui.text(place, rect(r.x + w + 10.0, r.y, r.w - w - 18.0, r.h), 12.0, 400, c.faint);
         }
+    }
+    if list.len() > LINES {
+        let (mut r, last) = (a.cut_top(MORE), list.len() - LINES);
+        ui.icon_button(r.cut_right(30.0).center(28.0, 26.0), g::DOWN, tr("Later"), Act::Agenda((from + LINES).min(last)));
+        ui.icon_button(r.cut_right(30.0).center(28.0, 26.0), g::UP, tr("Earlier"), Act::Agenda(from.saturating_sub(LINES)));
+        ui.text(&format!("{}–{} / {}", from + 1, from + LINES, list.len()), r.inset(4.0, 0.0), 12.0, 600, c.dim);
     }
     a.cut_top(8.0);
     let hint = if st.day == today { tr("Add to today: lunch 13:00") } else { tr("Add to this day: lunch 13:00") };

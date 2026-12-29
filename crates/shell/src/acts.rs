@@ -254,10 +254,15 @@ impl App {
 
             Act::Day(d) => {
                 self.st.day = d;
+                self.st.agenda_at = None;
                 self.dirty |= topic::VIEW;
             }
             Act::Month => {
                 self.st.month ^= true;
+                self.dirty |= topic::VIEW;
+            }
+            Act::Agenda(i) => {
+                self.st.agenda_at = Some(i);
                 self.dirty |= topic::VIEW;
             }
             Act::EventDelete(which) => {
@@ -647,6 +652,7 @@ impl App {
                         self.events_changed();
                         if f == Field::Todo {
                             self.st.day = day;
+                            self.st.agenda_at = None;
                         }
                     }
                 }

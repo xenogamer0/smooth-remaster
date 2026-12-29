@@ -6,7 +6,7 @@ use crate::state::*;
 use crate::surface::{Place, Poke};
 use crate::ui::Role;
 use crate::uia::Ask;
-use crate::views::topic;
+use crate::views::{home, topic};
 use crate::win::{self, Button, Ev};
 use smooth_core::config::{Bar, Island};
 use smooth_core::edit::{Move, TextBox};
@@ -676,6 +676,18 @@ impl App {
             if steps != 0 {
                 self.turned -= steps * 60;
                 self.volume(steps);
+            }
+            return;
+        }
+        let low = self.screens[n].surface(slot).is_some_and(|s| matches!(s.what, What::Home) && y > s.rect.bottom() - home::agenda_part(&self.st));
+        if low {
+            self.turned += delta;
+            let steps = self.turned / 120;
+            if steps != 0 {
+                self.turned -= steps * 120;
+                let (from, len) = (self.st.agenda_from(home::LINES), self.st.agenda(self.st.day).len());
+                self.st.agenda_at = Some(from.saturating_add_signed(-steps as isize).min(len.saturating_sub(home::LINES)));
+                self.dirty |= topic::VIEW;
             }
             return;
         }

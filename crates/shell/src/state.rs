@@ -203,6 +203,8 @@ pub enum Act {
     CopyCode,
     Day(Date),
     Month,
+    /// Which line of the agenda is the first one shown.
+    Agenda(usize),
     EventDelete(Mine),
     /// Connect Google Calendar, or let go of it.
     Google(bool),
@@ -460,6 +462,8 @@ pub struct State {
     pub tab: Tab,
     pub day: Date,
     pub month: bool,
+    /// Where the user moved the agenda to.
+    pub agenda_at: Option<usize>,
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
     pub results: Vec<Hit>,
@@ -562,6 +566,7 @@ impl State {
             tab: Tab::Stash,
             day: Date::of(now),
             month: false,
+            agenda_at: None,
             drafts: Default::default(),
             field: None,
             results: vec![],
@@ -723,6 +728,12 @@ impl State {
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
         v
     }
+    /// The first line of the agenda that is shown, when `room` of them fit: today, what is over makes way for what is to come.
+    pub fn agenda_from(&self, room: usize) -> usize {
+        let list = self.agenda(self.day);
+        let next = || if self.day == self.today() { list.iter().position(|e| e.1.max(e.0) >= self.now).unwrap_or(list.len()) } else { 0 };
+        self.agenda_at.unwrap_or_else(next).min(list.len().saturating_sub(room))
+    }
     pub fn unread(&self) -> usize {
         self.notes.len()
     }
@@ -771,6 +782,23 @@ mod tests {
             assert_eq!((v.len(), v[0].0, v[0].1), (1, day.at(0), day.add(1).at(0)));
         }
         assert!(st.agenda(d.add(2)).is_empty());
+    }
+    #[test]
+    fn a_long_day_starts_at_what_is_next() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let d = Date::new(2026, 12, 24);
+        st.events = (0..10).map(|i| Event { title: i.to_string(), place: String::new(), start: d.at(600 + i * 60), end: d.at(630 + i * 60), all_day: false }).collect();
+        st.day = d;
+        for (now, from) in [(d.at(0), 0), (d.at(620), 0), (d.at(640), 1), (d.at(1300), 6), (d.add(1).at(0), 0)] {
+            st.now = now;
+            assert_eq!(st.agenda_from(4), from);
+        }
+        st.agenda_at = Some(3);
+        assert_eq!(st.agenda_from(4), 3);
+        st.agenda_at = Some(99);
+        assert_eq!(st.agenda_from(4), 6);
+        st.events.truncate(2);
+        assert_eq!(st.agenda_from(4), 0);
     }
     #[test]
     fn google_and_the_other_calendars_together() {
