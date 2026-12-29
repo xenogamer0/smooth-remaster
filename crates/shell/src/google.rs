@@ -56,6 +56,13 @@ pub fn forget() {
     *ACCESS.lock().unwrap() = None;
     let _ = std::fs::remove_file(key_file());
 }
+/// What is said when the calendar is not switched on in the project of the key.
+pub const OFF: &str = "Turn on the Google Calendar API in your Google project";
+/// Where it is switched on: in the project of the key, if there is one already.
+pub fn switch_on() -> String {
+    let project = client().and_then(|c| c.id.split('-').next().filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).map(|n| format!("?project={n}")));
+    format!("https://console.cloud.google.com/apis/library/calendar-json.googleapis.com{}", project.unwrap_or_default())
+}
 /// What Google knows the program by. Everybody makes one of their own; none comes with the program.
 fn own_key() -> PathBuf {
     root_dir().join("google.json")
@@ -189,7 +196,7 @@ fn trouble(code: u32, text: &str) -> News {
             *ACCESS.lock().unwrap() = None;
             failed()
         }
-        403 if google::switched_off(text) => News::Failed(tr("Turn on the Google Calendar API in your Google project").into()),
+        403 if google::switched_off(text) => News::Failed(tr(OFF).into()),
         403 if text.contains("insufficient") => again(),
         _ => failed(),
     }

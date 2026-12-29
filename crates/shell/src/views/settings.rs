@@ -595,6 +595,10 @@ fn rows(l: &mut List, p: Page) {
             if g.on || g.key {
                 l.button(tr("Google Calendar"), sub, if g.on { tr("Disconnect") } else { tr("Connect") }, Act::Google(!g.on));
             }
+            if g.on && g.wrong == tr(crate::google::OFF) {
+                let name = tr("2. Turn on the calendar").trim_start_matches(['2', '.', ' ']);
+                l.button(name, tr("Choose your project at the top and press Enable"), tr("Open"), Act::Url(crate::google::switch_on()));
+            }
             if g.key && !g.on {
                 l.button(tr("Your Google key"), tr("It stays on this PC"), tr("Remove"), Act::GoogleKey(false));
             }
@@ -604,7 +608,7 @@ fn rows(l: &mut List, p: Page) {
                 l.note(tr("Google wants everyone to use a key of their own. It is free, takes a few minutes, and you do it once. The key stays on this PC."));
                 let open = |l: &mut List, title: &str, sub: &str, url: &str| l.button(title, sub, tr("Open"), Act::Url(url.into()));
                 open(l, tr("1. Create a project"), tr("Sign in with your Google account; any name will do"), "https://console.cloud.google.com/projectcreate");
-                open(l, tr("2. Turn on the calendar"), tr("Choose your project at the top and press Enable"), "https://console.cloud.google.com/apis/library/calendar-json.googleapis.com");
+                open(l, tr("2. Turn on the calendar"), tr("Choose your project at the top and press Enable"), &crate::google::switch_on());
                 open(l, tr("3. Say who will use it"), tr("Get started: a name, your e-mail, External"), "https://console.cloud.google.com/auth/branding");
                 open(l, tr("4. Publish it"), tr("Press Publish app, or Google asks again every week"), "https://console.cloud.google.com/auth/audience");
                 open(l, tr("5. Create the key"), tr("Create client, Desktop app, then download the JSON"), "https://console.cloud.google.com/auth/clients");

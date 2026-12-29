@@ -413,7 +413,9 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     a.cut_top(8.0);
     let list = st.agenda(st.day);
     if list.is_empty() {
-        ui.text(tr("Nothing planned"), a.cut_top(40.0).inset(4.0, 0.0), 13.0, 400, c.dim);
+        // An empty day may only look empty, when Google does not answer.
+        let why = if st.google.on && !st.google.wrong.is_empty() { st.google.wrong.as_str() } else { tr("Nothing planned") };
+        ui.text(why, a.cut_top(40.0).inset(4.0, 0.0), 13.0, 400, c.dim);
     }
     for (i, (start, end, title, place, own)) in list.iter().take(4).enumerate() {
         let mut r = a.cut_top(40.0).inset(0.0, 2.0);
