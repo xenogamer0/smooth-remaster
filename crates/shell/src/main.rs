@@ -78,7 +78,7 @@ fn main() {
                     Place::Both => {
                         util::set_role(Role::Top);
                         if let Ok(exe) = std::env::current_exe() {
-                            let _ = std::process::Command::new(exe).args(["--role", "taskbar"]).spawn();
+                            let _ = std::process::Command::new(exe).args(["--role", "taskbar"]).args((first == "--try").then_some("--try")).spawn();
                         }
                     }
                 }
@@ -94,7 +94,7 @@ fn main() {
         "--guard" => guard::detach(arg(1).parse().unwrap_or(0)),
         "--watch" => guard::watch(arg(1).parse().unwrap_or(0)),
         "--handover" => update::hand_over(arg(1).parse().unwrap_or(0), arg(2), &rest[3.min(rest.len())..]),
-        "--restore" => taskbar::restore(),
+        "--restore" => taskbar::restore_all(),
         "--quit" => {
             // Come back only when it is gone, so that whatever follows can start a new one.
             for r in [Role::Top, Role::Taskbar] {

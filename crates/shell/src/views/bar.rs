@@ -150,10 +150,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
-        Island::Spotify => Some((
-            "Spotify".into(),
-            if st.spotify.is_some() { Act::Toggle(What::Widget(Island::Spotify)) } else { Act::Url(smooth_platform::spotify::open_target()) },
-        )),
+        Island::Spotify => Some(("Spotify".into(), if st.spotify.is_some() { Act::Toggle(What::Widget(Island::Spotify)) } else { Act::Url(smooth_platform::spotify::open_target()) })),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Tray | Island::Disk => None,
     }
@@ -166,11 +163,7 @@ fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth
 }
 
 pub(crate) fn windows_drive() -> char {
-    std::env::var("SystemDrive")
-        .ok()
-        .and_then(|s| s.chars().next())
-        .map(|c| c.to_ascii_uppercase())
-        .unwrap_or('C')
+    std::env::var("SystemDrive").ok().and_then(|s| s.chars().next()).map(|c| c.to_ascii_uppercase()).unwrap_or('C')
 }
 
 pub(crate) fn bar_shows_disk(bar: &smooth_core::config::Bar, d: &smooth_platform::stats::Disk, win: char) -> bool {

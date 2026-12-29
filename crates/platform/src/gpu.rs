@@ -1,12 +1,11 @@
 //! Graphics card load (PDH GPU Engine) and temperature (D3DKMT), with no admin rights.
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
-use windows::core::{w, PCWSTR};
 use windows::core::BOOL;
+use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::LUID;
 use windows::Win32::System::Performance::{
-    PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW,
-    PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY,
+    PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY,
 };
 
 const PDH_MORE_DATA: u32 = 0x8000_07D2;
@@ -49,6 +48,12 @@ pub struct Gpu {
     has_baseline: bool,
     last_temp: Option<f32>,
     temp_at: Option<Instant>,
+}
+
+impl Default for Gpu {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Gpu {
@@ -156,12 +161,7 @@ fn read_temperature() -> Option<f32> {
         let mut best: Option<f32> = None;
         for a in &adapters[..req.num_adapters as usize] {
             let mut buf = [0u8; 64];
-            let q = QueryAdapterInfo {
-                h_adapter: a.h_adapter,
-                type_: KMTQAITYPE_ADAPTERPERFDATA,
-                private_driver_data: buf.as_mut_ptr(),
-                private_driver_data_size: buf.len() as u32,
-            };
+            let q = QueryAdapterInfo { h_adapter: a.h_adapter, type_: KMTQAITYPE_ADAPTERPERFDATA, private_driver_data: buf.as_mut_ptr(), private_driver_data_size: buf.len() as u32 };
             if D3DKMTQueryAdapterInfo(&q) == 0 {
                 let raw = u32::from_le_bytes(buf[56..60].try_into().unwrap());
                 if let Some(c) = valid_temp(raw) {

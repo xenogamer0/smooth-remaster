@@ -15,8 +15,9 @@ use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+const NOTE: &str = "taskbar.txt";
 fn note() -> PathBuf {
-    data_dir().join("taskbar.txt")
+    data_dir().join(NOTE)
 }
 
 /// Explorer's taskbars. The tray host of this app has the same class name and must not be touched.
@@ -214,7 +215,17 @@ pub fn give_back(time: Duration) {
 }
 /// Put everything back. Safe to call at any time, from any process, but it waits for Explorer.
 pub fn restore() {
-    let Ok(t) = std::fs::read_to_string(note()) else { return };
+    restore_from(&note());
+}
+/// The same for whichever bar has hidden it, the one on top or the one below.
+pub fn restore_all() {
+    use smooth_core::config::Role;
+    for r in [Role::Top, Role::Taskbar] {
+        restore_from(&crate::util::role_dir(r).join(NOTE));
+    }
+}
+fn restore_from(note: &std::path::Path) {
+    let Ok(t) = std::fs::read_to_string(note) else { return };
     let bars = explorer_bars();
     if bars.is_empty() {
         // Explorer is not running; it will start with a visible taskbar and the note stays for later.
@@ -232,7 +243,7 @@ pub fn restore() {
     show();
     set_state(t.trim().parse().unwrap_or(ABS_ALWAYSONTOP));
     // Not before Explorer has answered. If it never does, there still is something for the guard to go by.
-    let _ = std::fs::remove_file(note());
+    let _ = std::fs::remove_file(note);
     // Another copy that is still running may have hidden it in the meantime.
     show();
 }

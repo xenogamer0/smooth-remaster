@@ -204,22 +204,13 @@ pub fn claude(json: &str, seen: i64) -> Option<Plan> {
 pub fn codex_live(json: &str, seen: i64) -> Option<Plan> {
     let v: Value = serde_json::from_str(json).ok()?;
     let result = v.get("result").unwrap_or(&v);
-    let limits = result
-        .get("rateLimitsByLimitId")
-        .and_then(|m| m.get("codex"))
-        .or_else(|| result.get("rateLimits"))?;
+    let limits = result.get("rateLimitsByLimitId").and_then(|m| m.get("codex")).or_else(|| result.get("rateLimits"))?;
     let mut windows = vec![];
     for k in ["primary", "secondary"] {
         let Some(w) = limits.get(k).filter(|w| w.is_object()) else { continue };
         let used = (num(w, &["usedPercent", "used_percent"])? as f32).clamp(0.0, 100.0);
-        let long = num(w, &["windowDurationMins", "window_minutes"])
-            .map(|m| length(Some(m)))
-            .unwrap_or(if k == "primary" { 5 * 3600 } else { 7 * DAY });
-        let resets_at = w
-            .get("resetsAt")
-            .and_then(moment)
-            .or_else(|| num(w, &["resets_at", "reset_at"]).map(secs))
-            .unwrap_or(0);
+        let long = num(w, &["windowDurationMins", "window_minutes"]).map(|m| length(Some(m))).unwrap_or(if k == "primary" { 5 * 3600 } else { 7 * DAY });
+        let resets_at = w.get("resetsAt").and_then(moment).or_else(|| num(w, &["resets_at", "reset_at"]).map(secs)).unwrap_or(0);
         windows.push(Window { label: String::new(), used, resets_at, length: long });
     }
     (!windows.is_empty()).then(|| Plan { id: "codex".into(), name: "Codex".into(), maker: "Codex".into(), windows, seen, spare: 0 })
@@ -290,11 +281,7 @@ pub fn antigravity(json: &str, seen: i64) -> Option<Plan> {
     let groups = v.pointer("/command/data/groups")?.as_array()?;
     let mut parsed: Vec<(String, Vec<Window>)> = vec![];
     for g in groups {
-        let gname = ["name", "label", "id"]
-            .iter()
-            .find_map(|k| g.get(*k).and_then(Value::as_str))
-            .unwrap_or_default()
-            .to_string();
+        let gname = ["name", "label", "id"].iter().find_map(|k| g.get(*k).and_then(Value::as_str)).unwrap_or_default().to_string();
         let Some(buckets) = g.get("buckets").and_then(Value::as_array) else { continue };
         let mut wins = vec![];
         for b in buckets {
@@ -331,14 +318,7 @@ pub fn antigravity(json: &str, seen: i64) -> Option<Plan> {
             windows.push(w);
         }
     }
-    (!windows.is_empty()).then(|| Plan {
-        id: "antigravity".into(),
-        name: "Antigravity".into(),
-        maker: "Antigravity".into(),
-        windows,
-        seen,
-        spare: 0,
-    })
+    (!windows.is_empty()).then(|| Plan { id: "antigravity".into(), name: "Antigravity".into(), maker: "Antigravity".into(), windows, seen, spare: 0 })
 }
 
 /// Live output of `muse usage --json`.
@@ -367,14 +347,7 @@ pub fn grok(json: &str, seen: i64) -> Option<Plan> {
         _ => 7 * DAY,
     };
     let resets_at = v.get("resetsAt").and_then(moment).unwrap_or(0);
-    Some(Plan {
-        id: "grok".into(),
-        name: "Grok".into(),
-        maker: "Grok".into(),
-        windows: vec![Window { label: String::new(), used, resets_at, length }],
-        seen,
-        spare: 0,
-    })
+    Some(Plan { id: "grok".into(), name: "Grok".into(), maker: "Grok".into(), windows: vec![Window { label: String::new(), used, resets_at, length }], seen, spare: 0 })
 }
 
 /// Session files arrive in descending modification order. A later write can be
@@ -733,8 +706,7 @@ mod tests {
     }
     #[test]
     fn missing_lists_enabled_services_without_a_plan() {
-        let mut cfg = Ai::default();
-        cfg.claude = false;
+        let cfg = Ai { claude: false, ..Default::default() };
         let plans = vec![Plan { id: "codex".into(), name: "Codex".into(), maker: "Codex".into(), windows: vec![], seen: 0, spare: 0 }];
         let states = [("muse", Missing::SignIn), ("grok", Missing::NotInstalled)];
         let gaps = missing(&cfg, &plans, &states);

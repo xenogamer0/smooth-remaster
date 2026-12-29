@@ -3,6 +3,16 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Smooth Remaster 1 (on Smooth 0.6.0)
+
+### New
+
+- Three places: on top of the desktop, instead of the taskbar, or both.
+- Claude, Codex, Antigravity, Muse and Grok in one island, with every limit on hover or click.
+- A Spotify island with volume and Liked Songs.
+- Temperature and load of the graphics card, other drives and USB sticks.
+- Everything about looks on one page.
+
 ## 0.6.0
 
 ### New

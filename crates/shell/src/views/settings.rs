@@ -2,8 +2,8 @@
 use super::bar::{limit, utc};
 use super::welcome::mark;
 use crate::state::*;
-use crate::ui::*;
 use crate::ui::Role;
+use crate::ui::*;
 use smooth_core::config::*;
 use smooth_core::date::minutes;
 use smooth_core::i18n::{plural, tr};

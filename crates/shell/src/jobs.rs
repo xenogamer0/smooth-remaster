@@ -512,18 +512,8 @@ struct LiveState {
     grok_state: Option<Missing>,
 }
 
-static LIVE: Mutex<LiveState> = Mutex::new(LiveState {
-    running: false,
-    last: None,
-    last_signin: None,
-    codex: None,
-    claude: None,
-    antigravity: None,
-    muse: None,
-    grok: None,
-    muse_state: None,
-    grok_state: None,
-});
+static LIVE: Mutex<LiveState> =
+    Mutex::new(LiveState { running: false, last: None, last_signin: None, codex: None, claude: None, antigravity: None, muse: None, grok: None, muse_state: None, grok_state: None });
 
 fn live_states(cfg: &smooth_core::config::Ai) -> Vec<(&'static str, Missing)> {
     let (mu, gr) = {
@@ -653,19 +643,13 @@ struct Job(windows::Win32::Foundation::HANDLE);
 impl Job {
     fn new() -> Option<Self> {
         use windows::Win32::System::JobObjects::{
-            CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
-            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         };
         unsafe {
             let h = CreateJobObjectW(None, None).ok()?;
             let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
             info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            let _ = SetInformationJobObject(
-                h,
-                JobObjectExtendedLimitInformation,
-                &info as *const _ as *const _,
-                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-            );
+            let _ = SetInformationJobObject(h, JobObjectExtendedLimitInformation, &info as *const _ as *const _, std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32);
             Some(Self(h))
         }
     }
@@ -795,14 +779,7 @@ fn query_codex() -> Option<Plan> {
 
     let exe = codex_exe()?;
     let job = Job::new();
-    let mut child = Command::new(exe)
-        .arg("app-server")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW.0)
-        .spawn()
-        .ok()?;
+    let mut child = Command::new(exe).arg("app-server").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).spawn().ok()?;
     if let Some(j) = &job {
         j.assign(&child);
     }
@@ -810,20 +787,12 @@ fn query_codex() -> Option<Plan> {
     let stdout = child.stdout.take()?;
     let (tx, rx) = channel();
     std::thread::spawn(move || {
-        let init = format!(
-            r#"{{"id":1,"method":"initialize","params":{{"clientInfo":{{"name":"smooth-remaster","title":"Smooth Remaster","version":"{}"}}}}}}"#,
-            env!("CARGO_PKG_VERSION")
-        );
+        let init = format!(r#"{{"id":1,"method":"initialize","params":{{"clientInfo":{{"name":"smooth-remaster","title":"Smooth Remaster","version":"{}"}}}}}}"#, env!("CARGO_PKG_VERSION"));
         if writeln!(stdin, "{init}").is_err() || stdin.flush().is_err() {
             return;
         }
         let mut lines = BufReader::new(stdout).lines();
-        let has_id = |line: &str, want: i64| {
-            serde_json::from_str::<serde_json::Value>(line)
-                .ok()
-                .and_then(|v| v.get("id")?.as_i64())
-                == Some(want)
-        };
+        let has_id = |line: &str, want: i64| serde_json::from_str::<serde_json::Value>(line).ok().and_then(|v| v.get("id")?.as_i64()) == Some(want);
         let mut got_init = false;
         while let Some(Ok(line)) = lines.next() {
             if has_id(&line, 1) {
@@ -834,10 +803,7 @@ fn query_codex() -> Option<Plan> {
         if !got_init {
             return;
         }
-        if writeln!(stdin, r#"{{"method":"initialized"}}"#).is_err()
-            || writeln!(stdin, r#"{{"id":2,"method":"account/rateLimits/read"}}"#).is_err()
-            || stdin.flush().is_err()
-        {
+        if writeln!(stdin, r#"{{"method":"initialized"}}"#).is_err() || writeln!(stdin, r#"{{"id":2,"method":"account/rateLimits/read"}}"#).is_err() || stdin.flush().is_err() {
             return;
         }
         while let Some(Ok(line)) = lines.next() {
@@ -859,8 +825,7 @@ fn query_codex() -> Option<Plan> {
 fn query_claude() -> Option<Plan> {
     let exe = claude_exe()?;
     let mut cmd = std::process::Command::new(exe);
-    cmd.args(["-p", "/usage", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "project"])
-        .current_dir(data_dir());
+    cmd.args(["-p", "/usage", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "project"]).current_dir(data_dir());
     let (_, out) = run_with_timeout(cmd)?;
     let now = os::util::now();
     usage::claude_live(&out, now, os::util::to_local(now) - now)

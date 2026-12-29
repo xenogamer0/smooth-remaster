@@ -81,11 +81,7 @@ fn running_spotify_exe() -> Option<PathBuf> {
 fn resolve_cli_path() -> Option<PathBuf> {
     if let Some(exe) = running_spotify_exe() {
         let s = exe.to_string_lossy();
-        let dir = if s.to_ascii_lowercase().contains("\\windowsapps\\") {
-            windows_apps_dir()
-        } else {
-            exe.parent().map(Path::to_path_buf)
-        };
+        let dir = if s.to_ascii_lowercase().contains("\\windowsapps\\") { windows_apps_dir() } else { exe.parent().map(Path::to_path_buf) };
         if let Some(p) = dir.map(|d| d.join("spotify_cli.exe")).filter(|p| p.is_file()) {
             return Some(p);
         }
@@ -97,7 +93,9 @@ fn resolve_cli_path() -> Option<PathBuf> {
 }
 
 pub fn cli_path() -> Option<PathBuf> {
-    static CACHE: OnceLock<Mutex<Option<(Instant, Option<PathBuf>)>>> = OnceLock::new();
+    /// When it was looked for, and what was found.
+    type Looked = Option<(Instant, Option<PathBuf>)>;
+    static CACHE: OnceLock<Mutex<Looked>> = OnceLock::new();
     let lock = CACHE.get_or_init(|| Mutex::new(None));
     if let Ok(guard) = lock.lock() {
         if let Some((at, path)) = guard.as_ref() {
@@ -124,14 +122,7 @@ pub fn open_target() -> String {
 }
 
 fn run(exe: &Path, args: &[&str]) -> Option<String> {
-    let mut child = Command::new(exe)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW.0)
-        .spawn()
-        .ok()?;
+    let mut child = Command::new(exe).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).spawn().ok()?;
     let start = Instant::now();
     loop {
         match child.try_wait() {
@@ -160,10 +151,7 @@ fn run(exe: &Path, args: &[&str]) -> Option<String> {
 
 fn query_all(exe: &Path, prev: &Info) -> Info {
     let uri = run(exe, &["now-playing", "--format", "json"]).and_then(|s| now_playing_uri(&s));
-    let liked = uri
-        .as_deref()
-        .and_then(|u| run(exe, &["library", "contains", u, "--format", "json"]))
-        .and_then(|s| library_contains(&s));
+    let liked = uri.as_deref().and_then(|u| run(exe, &["library", "contains", u, "--format", "json"])).and_then(|s| library_contains(&s));
     let volume = match run(exe, &["devices", "list", "--format", "json"]) {
         Some(s) => active_device_volume(&s),
         None => prev.volume,

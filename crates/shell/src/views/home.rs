@@ -190,16 +190,8 @@ pub(super) fn album_cover(ui: &mut Ui, cover: Rect, radius: f32, bitmap: Option<
     }
 }
 
-pub(super) fn seek_bar(
-    ui: &mut Ui,
-    line: Rect,
-    keys: &mut Rect,
-    now: f64,
-    duration: f64,
-    can_seek: bool,
-    tint: smooth_core::color::Color,
-    slide: Slide,
-) {
+#[allow(clippy::too_many_arguments)]
+pub(super) fn seek_bar(ui: &mut Ui, line: Rect, keys: &mut Rect, now: f64, duration: f64, can_seek: bool, tint: smooth_core::color::Color, slide: Slide) {
     let c = ui.c;
     let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
     let v = (now / duration).clamp(0.0, 1.0) as f32;
