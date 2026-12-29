@@ -15,6 +15,7 @@ those who use Smooth: what they will notice, in plain words.
 - The settings are a window like any other: on the taskbar, behind what you put in front of them, and you can move and
   minimise them. They stay open while you use the bar.
 - The agenda of a full day starts at what is next, and the arrows or the wheel lead to all the rest.
+- A bar at the bottom of the screen stands on the taskbar of Windows. It used to hide behind it.
 
 ## Smooth Remaster 4 (on Smooth 0.6.0)
 

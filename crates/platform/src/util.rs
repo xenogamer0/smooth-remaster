@@ -236,6 +236,13 @@ pub struct Monitor {
     pub scale: f32,
     pub primary: bool,
 }
+impl Monitor {
+    /// Only the part above `bottom`, if that is where something lies along the lower edge.
+    pub fn down_to(&self, bottom: i32) -> Monitor {
+        let h = bottom.saturating_sub(self.y);
+        Monitor { h: if h > self.h / 2 { h.min(self.h) } else { self.h }, ..self.clone() }
+    }
+}
 pub fn monitors() -> Vec<Monitor> {
     unsafe extern "system" fn add(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> BOOL {
         unsafe {
@@ -455,6 +462,15 @@ pub fn give_back() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_monitor_ends_where_the_taskbar_begins() {
+        let m = super::Monitor { id: 1, name: String::new(), x: 2560, y: 130, w: 1920, h: 1080, scale: 1.0, primary: false };
+        assert_eq!(m.down_to(1162).h, 1032);
+        // Nothing there, no answer, or nonsense.
+        for b in [1210, 5000, i32::MAX, 0, i32::MIN] {
+            assert_eq!(m.down_to(b), m);
+        }
+    }
     #[test]
     fn knows_the_language_of_windows() {
         let name = super::ui_language();

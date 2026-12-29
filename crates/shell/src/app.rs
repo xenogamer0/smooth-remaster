@@ -1374,7 +1374,8 @@ impl App {
         self.dirty = topic::ALL;
     }
     pub fn wallpaper(&self) {
-        let v = if self.wallpaper_glass() { self.screens.iter().map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect() } else { vec![] };
+        let v =
+            if self.wallpaper_glass() { self.screens.iter().map(|s| self.st.connected.iter().find(|m| m.id == s.m.id).unwrap_or(&s.m)).map(|m| (m.id, m.x, m.y, m.w, m.h)).collect() } else { vec![] };
         let main = self.screens.first().map_or((0, 0), |s| (s.m.x + s.m.w / 2, s.m.y + s.m.h / 2));
         jobs::wallpaper(&self.link, main, v);
     }
@@ -1386,7 +1387,14 @@ impl App {
         let on = if bits == 0 { self.st.cfg.bar.on_screens(all.len()) } else { (0..all.len()).filter(|n| bits >> n & 1 == 1).collect() };
         taskbar::keep(all.iter().enumerate().filter(|(i, _)| !on.contains(i)).map(|(_, m)| m.id).collect());
         self.st.connected = all.clone();
-        on.into_iter().map(|i| all[i].clone()).collect()
+        // The taskbar of Windows lies above everything, so a bar at the bottom stands on it, unless it takes its place.
+        let stands = self.st.cfg.bar.edge == Edge::Bottom && (self.run.trial || !self.st.cfg.general.replace_taskbar);
+        on.into_iter()
+            .map(|i| {
+                let m = &all[i];
+                m.down_to(taskbar::work_area(m.id).filter(|_| stands).map_or(i32::MAX, |w| w.3))
+            })
+            .collect()
     }
     fn build(&mut self) -> Result<()> {
         self.screens.clear();
@@ -1510,6 +1518,8 @@ impl App {
             tray::stop();
             taskbar::give_back(Duration::ZERO);
             self.st.tray.clear();
+            // Now there is something to stand on.
+            self.after(Tick::Display, 600);
         }
         self.reserve();
     }
