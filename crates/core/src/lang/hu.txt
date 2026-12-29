@@ -290,7 +290,10 @@ Animation effects are switched off in Windows, so everything appears at once her
 Place on the screen = Hely a képernyőn
 Bottom = Alul
 Top = Felül
-On every screen = Minden képernyőn
+Number of screens = Képernyők száma
+Screen {} = {}. képernyő
+main screen = fő képernyő
+The bar on top and the one below each have their own choice = A felső és az alsó sávnak külön beállítása van
 Open apps = Nyitott alkalmazások
 On the bar of each screen = Minden képernyő sávján
 All on main = Mind a főn

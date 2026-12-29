@@ -292,7 +292,10 @@ Animation effects are switched off in Windows, so everything appears at once her
 Place on the screen = Ekrandaki konum
 Bottom = Alt
 Top = Üst
-On every screen = Tüm ekranlarda göster
+Number of screens = Ekran sayısı
+Screen {} = Ekran {}
+main screen = ana ekran
+The bar on top and the one below each have their own choice = Üstteki ve alttaki çubuğun seçimi ayrıdır
 Open apps = Açık uygulamalar
 On the bar of each screen = Her ekranın çubuğunda
 All on main = Ana ekranda tümü

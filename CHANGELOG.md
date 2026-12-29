@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Smooth Remaster 3 (on Smooth 0.6.0)
+
+### New
+
+- Choose on how many screens the bar is, one, two, three or all, and on which ones. Settings → Appearance → Position. A screen
+  without the bar keeps the taskbar of Windows.
+
 ## Smooth Remaster 2 (on Smooth 0.6.0)
 
 ### Fixed

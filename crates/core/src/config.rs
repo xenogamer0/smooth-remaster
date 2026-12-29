@@ -239,7 +239,9 @@ pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
     pub all_screens: bool,
-    /// Only with a bar on every screen.
+    /// Those with a bar when not all have one, counted from the main one: 1, 2, 3.
+    pub screens: Vec<u8>,
+    /// Only with a bar on more than one screen.
     pub apps_on: AppsOn,
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
@@ -278,6 +280,39 @@ impl Bar {
                 self.order.insert(at, Island::Tray);
             }
         }
+    }
+}
+
+impl Bar {
+    /// A bar on the first `n` screens, or on all of them.
+    pub fn use_screens(&mut self, n: Option<u8>) {
+        self.all_screens = n.is_none();
+        self.screens = (1..=n.unwrap_or(1)).collect();
+    }
+    pub fn many_screens(&self) -> bool {
+        self.all_screens || self.screens.len() > 1
+    }
+    /// Which of the `n` connected screens get a bar, counted from 0. If the chosen ones are not there, the main one.
+    pub fn on_screens(&self, n: usize) -> Vec<usize> {
+        let v: Vec<usize> = (0..n).filter(|i| self.all_screens || self.screens.iter().any(|s| *s as usize == i + 1)).collect();
+        if v.is_empty() {
+            (0..n.min(1)).collect()
+        } else {
+            v
+        }
+    }
+    /// Give one of the `n` connected screens a bar or take it away. The last one stays, and so do screens that are not connected.
+    pub fn toggle_screen(&mut self, i: usize, n: usize) {
+        let mut v = self.on_screens(n);
+        if !v.contains(&i) {
+            v.push(i);
+        } else if v.len() > 1 {
+            v.retain(|x| *x != i);
+        }
+        let away = self.screens.iter().copied().filter(|s| !self.all_screens && *s as usize > n);
+        self.screens = v.iter().map(|x| *x as u8 + 1).chain(away).collect();
+        self.screens.sort_unstable();
+        self.all_screens = false;
     }
 }
 
@@ -408,6 +443,7 @@ impl Default for Bar {
             edge: Edge::Top,
             order: vec![Ai, Network, Disk, Pill, Cpu, Gpu, Memory, Spotify, Status],
             all_screens: true,
+            screens: vec![1],
             apps_on: AppsOn::Everywhere,
             floating_panels: true,
             desktop: true,
@@ -543,6 +579,12 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
+        self.bar.screens.retain(|s| *s > 0);
+        self.bar.screens.sort_unstable();
+        self.bar.screens.dedup();
+        if self.bar.screens.is_empty() {
+            self.bar.screens.push(1);
+        }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
@@ -572,6 +614,7 @@ impl Config {
         (g.language, g.name, g.size, g.clock, g.week_starts_monday) = (o.language.clone(), o.name.clone(), o.size, o.clock, o.week_starts_monday);
         self.look = other.look.clone();
         self.weather = other.weather.clone();
+        (self.bar.all_screens, self.bar.screens) = (other.bar.all_screens, other.bar.screens.clone());
     }
     pub fn load(path: &Path) -> Config {
         Self::load_for(path, Role::Top)
@@ -616,6 +659,27 @@ mod tests {
         bar.look_like(&top);
         assert_eq!((bar.general.language.as_str(), &bar.look), ("pt", &top.look));
         assert!(bar.general.replace_taskbar && !bar.bar.desktop && bar.bar.edge == Edge::Bottom);
+    }
+
+    #[test]
+    fn a_bar_on_one_two_or_the_chosen_screens() {
+        let mut b = Config::default().bar;
+        assert_eq!((b.on_screens(3), b.many_screens()), (vec![0, 1, 2], true));
+        b.use_screens(Some(1));
+        assert_eq!((b.on_screens(3), b.many_screens()), (vec![0], false));
+        b.use_screens(Some(3));
+        assert_eq!((b.on_screens(2), b.on_screens(4)), (vec![0, 1], vec![0, 1, 2]), "the third one gets its bar once it is there");
+        b.toggle_screen(0, 2);
+        assert_eq!((b.on_screens(2), b.on_screens(3)), (vec![1], vec![1, 2]));
+        b.toggle_screen(1, 2);
+        assert_eq!(b.on_screens(2), [1], "one bar always stays");
+        assert_eq!(b.on_screens(1), [0], "and the chosen screen may be unplugged");
+        b.use_screens(None);
+        b.toggle_screen(1, 3);
+        assert_eq!((b.all_screens, b.on_screens(3)), (false, vec![0, 2]));
+        assert!(b.on_screens(0).is_empty());
+        assert_eq!(Config::parse("[bar]\nall_screens = false").bar.on_screens(2), [0], "as it was before there was a choice");
+        assert_eq!(Config::parse("[bar]\nscreens = [2, 0, 2]").bar.screens, [2]);
     }
 
     #[test]

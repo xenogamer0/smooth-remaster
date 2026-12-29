@@ -6,7 +6,7 @@ use crate::util::data_dir;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -127,6 +127,16 @@ pub fn finish(time: Duration) -> bool {
 /// It is being given back, so nobody may hide it again.
 static RETURNED: AtomicBool = AtomicBool::new(false);
 
+/// Screens without a bar of ours. They keep the one of Windows.
+static KEPT: Mutex<Vec<isize>> = Mutex::new(vec![]);
+pub fn keep(screens: Vec<isize>) {
+    *KEPT.lock().unwrap_or_else(|e| e.into_inner()) = screens;
+}
+fn kept(h: HWND) -> bool {
+    let m = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) }.0 as isize;
+    KEPT.lock().unwrap_or_else(|e| e.into_inner()).contains(&m)
+}
+
 pub fn hidden() -> bool {
     note().exists()
 }
@@ -150,6 +160,15 @@ pub fn cover() {
     }
     let mut stubborn = false;
     for h in explorer_bars() {
+        if kept(h) {
+            veil(h, false);
+            unsafe {
+                if !IsWindowVisible(h).as_bool() {
+                    let _ = ShowWindowAsync(h, SW_SHOWNA);
+                }
+            }
+            continue;
+        }
         unsafe {
             if IsWindowVisible(h).as_bool() && !veiled(h) {
                 // Not waiting: if Explorer hangs, the bar must not hang with it.
@@ -161,7 +180,7 @@ pub fn cover() {
     if stubborn {
         ask(|| {
             for h in explorer_bars() {
-                if !RETURNED.load(SeqCst) && secondary(h) {
+                if !RETURNED.load(SeqCst) && secondary(h) && !kept(h) {
                     veil(h, true);
                 }
             }

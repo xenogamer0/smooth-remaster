@@ -289,7 +289,10 @@ Animation effects are switched off in Windows, so everything appears at once her
 Place on the screen = Положение на экране
 Bottom = Снизу
 Top = Сверху
-On every screen = На каждом экране
+Number of screens = Количество экранов
+Screen {} = Экран {}
+main screen = главный экран
+The bar on top and the one below each have their own choice = У верхней и нижней панели свой выбор
 Open apps = Открытые приложения
 On the bar of each screen = На панели каждого экрана
 All on main = Все на главном

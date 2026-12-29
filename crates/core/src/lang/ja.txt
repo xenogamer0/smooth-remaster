@@ -292,7 +292,10 @@ Animation effects are switched off in Windows, so everything appears at once her
 Place on the screen = 画面での位置
 Bottom = 下
 Top = 上
-On every screen = すべての画面に表示
+Number of screens = 画面の数
+Screen {} = 画面 {}
+main screen = メイン画面
+The bar on top and the one below each have their own choice = 上のバーと下のバーはそれぞれ別に設定します
 Open apps = 開いているアプリ
 On the bar of each screen = 各画面のバーに表示
 All on main = すべてメインに表示

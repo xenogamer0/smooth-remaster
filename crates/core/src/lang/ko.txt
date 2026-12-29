@@ -291,7 +291,10 @@ Animation effects are switched off in Windows, so everything appears at once her
 Place on the screen = 화면 위치
 Bottom = 아래쪽
 Top = 위쪽
-On every screen = 모든 화면에 표시
+Number of screens = 화면 수
+Screen {} = 화면 {}
+main screen = 주 화면
+The bar on top and the one below each have their own choice = 위쪽 막대와 아래쪽 막대는 각각 따로 설정합니다
 Open apps = 실행 중인 앱
 On the bar of each screen = 각 화면의 바에 표시할 앱
 All on main = 주 화면에 모두

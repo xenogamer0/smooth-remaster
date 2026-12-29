@@ -289,7 +289,10 @@ Animation effects are switched off in Windows, so everything appears at once her
 Place on the screen = Posizione sullo schermo
 Bottom = In basso
 Top = In alto
-On every screen = Su ogni schermo
+Number of screens = Numero di schermi
+Screen {} = Schermo {}
+main screen = schermo principale
+The bar on top and the one below each have their own choice = La barra in alto e quella in basso hanno ciascuna la propria scelta
 Open apps = App aperte
 On the bar of each screen = Sulla barra di ogni schermo
 All on main = Principale: tutte

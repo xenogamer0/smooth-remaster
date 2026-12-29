@@ -293,7 +293,10 @@ Animation effects are switched off in Windows, so everything appears at once her
 Place on the screen = Vị trí trên màn hình
 Bottom = Dưới cùng
 Top = Trên cùng
-On every screen = Trên mọi màn hình
+Number of screens = Số màn hình
+Screen {} = Màn hình {}
+main screen = màn hình chính
+The bar on top and the one below each have their own choice = Thanh trên và thanh dưới có lựa chọn riêng
 Open apps = Ứng dụng đang mở
 On the bar of each screen = Trên thanh của mỗi màn hình
 All on main = Chính: tất cả

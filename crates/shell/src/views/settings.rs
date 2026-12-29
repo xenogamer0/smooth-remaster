@@ -198,6 +198,26 @@ pub fn island_name(i: Island) -> &'static str {
     }
 }
 
+/// How many screens get a bar, and which.
+fn screens(l: &mut List) {
+    let st = l.ui.st;
+    let bar = &st.cfg.bar;
+    let n = st.connected.len();
+    let set = |f: Change| Act::Set(f);
+    let mut items: Vec<(String, bool, Act)> =
+        (1..=n.clamp(3, 6) as u8).map(|i| (i.to_string(), !bar.all_screens && bar.screens.len() == i as usize, set(Rc::new(move |c| c.bar.use_screens(Some(i)))))).collect();
+    items.push((tr("All").into(), bar.all_screens, set(Rc::new(|c| c.bar.use_screens(None)))));
+    l.choose(tr("Number of screens"), if st.place == Place::Both { tr("The bar on top and the one below each have their own choice") } else { "" }, &items);
+    if n > 1 {
+        let on = bar.on_screens(n);
+        for (i, m) in st.connected.iter().enumerate() {
+            let size = format!("{} × {}", m.w, m.h);
+            let sub = if m.primary { format!("{size}, {}", tr("main screen")) } else { size };
+            l.switch(&tr("Screen {}").replace("{}", &(i + 1).to_string()), &sub, on.contains(&i), set(Rc::new(move |c| c.bar.toggle_screen(i, n))));
+        }
+    }
+}
+
 fn rows(l: &mut List, p: Page) {
     let st = l.ui.st;
     let cfg = &st.cfg;
@@ -244,8 +264,8 @@ fn rows(l: &mut List, p: Page) {
                 ],
             );
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
-            l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
-            if cfg.bar.all_screens {
+            screens(l);
+            if cfg.bar.many_screens() {
                 l.pick(
                     tr("Open apps"),
                     tr("On the bar of each screen"),

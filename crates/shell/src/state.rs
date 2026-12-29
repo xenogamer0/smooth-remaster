@@ -442,6 +442,8 @@ pub struct State {
     pub monitor: isize,
     /// The main one of the screens with a bar.
     pub main: isize,
+    /// All of them, with a bar or without, the main one first.
+    pub connected: Vec<os::util::Monitor>,
     pub claude_ready: bool,
     pub autostart: bool,
     pub place: Place,
@@ -538,6 +540,7 @@ impl State {
             switch: vec![],
             monitor: 0,
             main: 0,
+            connected: vec![],
             claude_ready: false,
             autostart: false,
             place: Place::Top,
@@ -599,7 +602,7 @@ impl State {
     /// Whether the bar of a screen leaves out what is on the others.
     fn own_only(&self, monitor: isize) -> bool {
         let b = &self.cfg.bar;
-        b.all_screens && (b.apps_on == AppsOn::Own || b.apps_on == AppsOn::MainAndOwn && monitor != self.main)
+        b.many_screens() && (b.apps_on == AppsOn::Own || b.apps_on == AppsOn::MainAndOwn && monitor != self.main)
     }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
@@ -721,7 +724,7 @@ mod tests {
         st.cfg.bar.apps_on = AppsOn::Own;
         assert_eq!((shown(&st, 1), shown(&st, 2)), ("pin0 a1 b1".into(), "a1".into()));
         // With a single bar nothing may go missing.
-        st.cfg.bar.all_screens = false;
+        st.cfg.bar.use_screens(Some(1));
         assert_eq!(shown(&st, 1), "pin0 a2 b1");
     }
     #[test]

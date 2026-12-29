@@ -1288,13 +1288,14 @@ impl App {
         jobs::wallpaper(&self.link, main, v);
     }
 
-    fn monitors(&self) -> Vec<util::Monitor> {
+    /// The screens that get a bar. The others keep the taskbar of Windows.
+    fn monitors(&mut self) -> Vec<util::Monitor> {
         let all = util::monitors();
-        match self.run.screens {
-            0 if self.st.cfg.bar.all_screens => all,
-            0 => all.into_iter().take(1).collect(),
-            bits => all.into_iter().enumerate().filter(|(n, _)| bits >> n & 1 == 1).map(|m| m.1).collect(),
-        }
+        let bits = self.run.screens;
+        let on = if bits == 0 { self.st.cfg.bar.on_screens(all.len()) } else { (0..all.len()).filter(|n| bits >> n & 1 == 1).collect() };
+        taskbar::keep(all.iter().enumerate().filter(|(i, _)| !on.contains(i)).map(|(_, m)| m.id).collect());
+        self.st.connected = all.clone();
+        on.into_iter().map(|i| all[i].clone()).collect()
     }
     fn build(&mut self) -> Result<()> {
         self.screens.clear();
@@ -1306,6 +1307,9 @@ impl App {
         }
         self.st.monitor = self.screens.first().map_or(0, |s| s.m.id);
         self.st.main = self.st.monitor;
+        if !self.run.trial {
+            self.after(Tick::Cover, 300);
+        }
         let px = if self.screens.iter().any(|s| s.scale > 1.55) { 96 } else { 64 };
         if crate::icons::SIZE.swap(px, Relaxed) != px {
             self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
@@ -1316,13 +1320,13 @@ impl App {
         let _ = self.to.power.send(power::Pick::Refresh);
         Ok(())
     }
+    fn same_screens(&mut self) -> bool {
+        let now = self.monitors();
+        now.len() == self.screens.len() && now.iter().zip(&self.screens).all(|(a, b)| *a == b.m)
+    }
     /// Screens came, went or changed size.
     fn rebuild(&mut self) {
-        let same = {
-            let now = self.monitors();
-            now.len() == self.screens.len() && now.iter().zip(&self.screens).all(|(a, b)| *a == b.m)
-        };
-        if same {
+        if self.same_screens() {
             if self.gfx.recover() {
                 for s in &mut self.screens {
                     s.recover_thumbs();
@@ -2205,7 +2209,7 @@ impl App {
             }
             self.after(Tick::Restyle, 25);
         }
-        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.all_screens != now.bar.all_screens {
+        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || !self.same_screens() {
             let open = self.shown.panel.clone();
             self.start_over();
             // Stay in the settings while trying things out.

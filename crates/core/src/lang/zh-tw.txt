@@ -292,7 +292,10 @@ Animation effects are switched off in Windows, so everything appears at once her
 Place on the screen = 螢幕上的位置
 Bottom = 底部
 Top = 頂端
-On every screen = 在每個螢幕上顯示
+Number of screens = 螢幕數量
+Screen {} = 螢幕 {}
+main screen = 主螢幕
+The bar on top and the one below each have their own choice = 頂部列和底部列各有自己的選擇
 Open apps = 開啟的應用程式
 On the bar of each screen = 各螢幕工具列上顯示的應用程式
 All on main = 主螢幕顯示全部
