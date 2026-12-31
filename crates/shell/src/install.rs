@@ -1,8 +1,7 @@
 //! Everything written outside the data folder: starting with Windows, the installed copy, and
 //! the connection to Claude Code. All of it belongs to the current user and can be undone.
-use crate::win::{call_role, Call};
-use smooth_core::config::Role;
-use smooth_core::i18n::tr;
+use crate::win::{call, Call};
+use smooth_core::i18n::{pair, tr};
 use smooth_core::store::write_atomic;
 use smooth_core::APP;
 use smooth_platform::{apps, taskbar, util};
@@ -11,11 +10,11 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
-use windows::core::{Error, HSTRING};
+use windows::core::{w, Error, HSTRING};
 use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
-use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+use windows::Win32::System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 type Done = windows::core::Result<()>;
@@ -32,9 +31,21 @@ fn wrong(m: impl std::fmt::Display) -> Error {
     Error::new(E_FAIL, m.to_string())
 }
 
+/// Whether what stands there still starts something.
+fn starts(entry: &str) -> bool {
+    let there = |p: &str| Path::new(p).is_file();
+    there(&smooth_core::removal::split(entry, there).0)
+}
 pub fn autostart() -> bool {
     let off = util::reg_bytes(HKEY_CURRENT_USER, APPROVED, APP).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0));
-    !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some()
+    !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some_and(|e| starts(&e))
+}
+/// The copy that was to start with Windows is gone or lies elsewhere now: then it is this one. Another copy that is
+/// still there was chosen, and stays.
+pub fn mend_autostart() {
+    if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some_and(|e| !starts(&e)) {
+        let _ = util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()));
+    }
 }
 pub fn set_autostart(on: bool) -> Done {
     util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
@@ -58,9 +69,7 @@ fn shortcut() -> PathBuf {
 
 /// Ask the running copy to leave, and wait until its file is free.
 fn stop(file: &Path) -> Done {
-    for r in [Role::Top, Role::Taskbar] {
-        call_role(r, Call::Quit);
-    }
+    call(Call::Quit);
     for _ in 0..60 {
         if !file.exists() || std::fs::OpenOptions::new().write(true).open(file).is_ok() {
             return Ok(());
@@ -70,6 +79,14 @@ fn stop(file: &Path) -> Done {
     Err(wrong(tr("Smooth is still running")))
 }
 
+/// Whether this is the installed copy, and not one that runs from where it was downloaded to.
+pub fn installed() -> bool {
+    exe() == home().join("smooth-remaster.exe")
+}
+/// Install from inside the running program. A second process does it, as this one has to leave for the installed copy.
+pub fn begin() -> Done {
+    Command::new(exe()).arg("--install").spawn().map(drop).map_err(wrong)
+}
 /// Copy this program to the user's programs, with a shortcut and an entry in Installed apps.
 pub fn install() -> Done {
     // Shortcuts are written by a COM object.
@@ -101,7 +118,9 @@ pub fn install() -> Done {
         if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
             util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{path}\""))?;
         }
-        Command::new(&to).spawn().map_err(wrong)?;
+        let spawn = |flags: u32| Command::new(&to).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(flags).spawn();
+        let base = CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0;
+        spawn(base | CREATE_BREAKAWAY_FROM_JOB.0).or_else(|_| spawn(base)).map_err(wrong)?;
     }
     Ok(())
 }
@@ -124,9 +143,7 @@ pub fn uninstall() -> Done {
         return Ok(());
     }
     let to = home().join("smooth-remaster.exe");
-    for r in [Role::Top, Role::Taskbar] {
-        call_role(r, Call::Quit);
-    }
+    call(Call::Quit);
     std::thread::sleep(Duration::from_millis(1500));
     taskbar::restore();
     if claude_undo().is_ok() {
@@ -140,19 +157,18 @@ pub fn uninstall() -> Done {
     crate::update::clean_beside(&to);
     util::reg_delete_tree(HKEY_CURRENT_USER, REMOVE);
     // A folder chosen by a variable may hold more than our files.
-    let root = util::root_dir();
-    let ours = std::env::var_os("SMOOTH_HOME").is_none() && root.exists();
+    let ours = std::env::var_os("SMOOTH_HOME").is_none() && util::data_dir().exists();
     if ours && ask(tr("Delete your settings, notes and lists too?"), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES {
-        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(util::data_dir());
     } else if ours {
-        smooth_core::store::forget(&root);
+        smooth_core::store::forget(&util::data_dir());
     }
     ask(tr("Smooth has been removed."), MB_OK | MB_ICONINFORMATION);
     if exe() == to {
         // A running program cannot delete itself, so a command does it a moment later:
         // this one file, and its folder if nothing else is in it.
         let line = format!("/C ping -n 4 127.0.0.1 >nul & del /q \"{}\" & rmdir \"{}\"", to.display(), home().display());
-        Command::new("cmd.exe").raw_arg(line).current_dir(std::env::temp_dir()).creation_flags(CREATE_NO_WINDOW.0).spawn().map_err(wrong)?;
+        Command::new(util::system("cmd.exe")).raw_arg(line).current_dir(std::env::temp_dir()).creation_flags(CREATE_NO_WINDOW.0).spawn().map_err(wrong)?;
     } else {
         let _ = std::fs::remove_file(&to);
         let _ = std::fs::remove_dir(home());
@@ -165,7 +181,7 @@ pub fn failed(e: &Error) {
         return eprintln!("{e}");
     }
     unsafe {
-        MessageBoxW(None, &HSTRING::from(e.message()), &HSTRING::from(APP), MB_OK | MB_ICONERROR);
+        MessageBoxW(None, &HSTRING::from(e.message()), w!("Smooth"), MB_OK | MB_ICONERROR);
     }
 }
 
@@ -176,6 +192,12 @@ const FLAG: &str = "--claude-statusline";
 
 fn claude_settings() -> PathBuf {
     std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| folder("USERPROFILE", ".claude")).join("settings.json")
+}
+/// Whose limits a status line tells. Who has several accounts gives each a folder of its own; the usual one is where every program is sent.
+fn claude_account() -> String {
+    let usual = util::reg_text(HKEY_CURRENT_USER, "Environment", "CLAUDE_CONFIG_DIR").map_or_else(|| folder("USERPROFILE", ".claude"), PathBuf::from);
+    let dir = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).filter(|d| *d != usual);
+    dir.map_or(String::new(), |d| smooth_core::usage::claude_account(&d.to_string_lossy()))
 }
 /// How the settings of Claude Code were before Smooth first changed them.
 fn before_us(settings: &Path) -> PathBuf {
@@ -192,7 +214,7 @@ fn read_settings() -> Result<serde_json::Map<String, serde_json::Value>, String>
         Ok(t) => match serde_json::from_str(t.trim_start_matches('\u{feff}')) {
             Ok(serde_json::Value::Object(m)) => Ok(m),
             // Better not to touch a file we do not understand.
-            _ => Err(format!("{}: {}", tr("This file cannot be read"), p.display())),
+            _ => Err(pair(tr("This file cannot be read"), p.display())),
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
         Err(e) => Err(e.to_string()),
@@ -244,7 +266,9 @@ pub fn claude_setup() -> Result<(), String> {
 }
 /// Give the user their own status line back, and forget what Claude Code told.
 pub fn claude_undo() -> Result<(), String> {
-    let _ = std::fs::remove_file(crate::jobs::claude_file());
+    for (_, f) in smooth_core::store::claude_files(&util::data_dir()) {
+        let _ = std::fs::remove_file(f);
+    }
     let mut m = read_settings()?;
     if !line_of(&m).is_some_and(|c| c.contains(FLAG)) {
         return Ok(());
@@ -275,13 +299,14 @@ pub fn claude_line() {
     let mut json = String::new();
     let _ = std::io::stdin().read_to_string(&mut json);
     let plan = smooth_core::usage::claude(&json, util::now());
-    if plan.is_some() {
-        let _ = write_atomic(&crate::jobs::claude_file(), json.as_bytes());
+    let file = crate::jobs::claude_file(&claude_account());
+    if let Some(note) = smooth_core::usage::claude_note(&std::fs::read_to_string(&file).unwrap_or_default(), &json) {
+        let _ = write_atomic(&file, note.as_bytes());
     }
     if let Ok(line) = std::fs::read_to_string(earlier_line()) {
         let bash = (std::env::var_os("MSYSTEM").is_some() || std::env::var_os("SHELL").is_some()).then(git_bash).flatten();
         let args = if bash.is_some() { &["-c"][..] } else { &["-NoProfile", "-Command"][..] };
-        let mut c = Command::new(bash.unwrap_or("powershell.exe".into()));
+        let mut c = Command::new(bash.unwrap_or_else(|| util::system(r"WindowsPowerShell\v1.0\powershell.exe").into()));
         c.args(args).arg(line).stdin(Stdio::piped()).creation_flags(CREATE_NO_WINDOW.0);
         if let Ok(mut p) = c.spawn() {
             if let Some(mut i) = p.stdin.take() {
@@ -293,19 +318,27 @@ pub fn claude_line() {
     }
     let v: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
     let ai = smooth_core::config::Config::load(&crate::app::file("config.toml")).ai;
-    let left = if ai.count == smooth_core::config::Count::Left { " left" } else { "" };
+    let what = if ai.count == smooth_core::config::Count::Left { "left" } else { "used" };
     let mut out = v.pointer("/model/display_name").and_then(|m| m.as_str()).unwrap_or("Claude").to_string();
     for w in plan.iter().flat_map(|p| &p.windows) {
-        out += &format!(" · {} {:.0}%{left}", if w.length < 86400 { "5h" } else { "7d" }, ai.shown(w.used / 100.0) * 100.0);
+        out += &format!(" · {} {:.0}% {what}", if w.length < 86400 { "5h" } else { "7d" }, ai.shown(w.used / 100.0) * 100.0);
     }
     println!("{out}");
 }
 
 #[cfg(test)]
 mod tests {
-    use super::copy;
+    use super::{copy, starts};
     use std::path::Path;
 
+    #[test]
+    fn notices_that_the_copy_to_start_is_gone() {
+        let here = std::env::current_exe().unwrap().display().to_string();
+        assert!(starts(&format!("\"{here}\"")) && starts(&here) && starts(&format!("\"{here}\" --later")));
+        for gone in [format!("\"{here}.gone.exe\""), String::new(), r#""C:\Nowhere\smooth.exe"#.into()] {
+            assert!(!starts(&gone), "{gone}");
+        }
+    }
     #[test]
     fn knows_which_copy_a_status_line_runs() {
         assert_eq!(copy("C:/Apps/smooth.exe --claude-statusline"), Some(Path::new("C:/Apps/smooth.exe")));

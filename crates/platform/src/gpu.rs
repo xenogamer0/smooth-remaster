@@ -1,213 +1,164 @@
-//! Graphics card load (PDH GPU Engine) and temperature (D3DKMT), with no admin rights.
-use std::collections::HashMap;
-use std::time::{Duration, Instant};
-use windows::core::BOOL;
-use windows::core::{w, PCWSTR};
+//! The graphics cards, by the counters Windows keeps for those of every maker.
+use crate::counters::Counters;
+use smooth_core::gpu::{engine, memory_of, Choice, Engines, Load};
+use windows::core::GUID;
+use windows::Wdk::Graphics::Direct3D::*;
 use windows::Win32::Foundation::LUID;
-use windows::Win32::System::Performance::{
-    PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY,
-};
+use windows::Win32::Graphics::Dxgi::*;
 
-const PDH_MORE_DATA: u32 = 0x8000_07D2;
-const KMTQAITYPE_ADAPTERPERFDATA: u32 = 62;
-const TEMP_INTERVAL: Duration = Duration::from_secs(2);
+const ENGINES: GUID = GUID::from_u128(0x978c167d_4764_4d9c_9824_14747351dc81);
+const RUNNING_TIME: u32 = 1;
+const MEMORY: GUID = GUID::from_u128(0xbe2139c7_ab81_424d_b107_d87f7c9322ac);
+const DEDICATED: u32 = 2;
+const SHARED: u32 = 3;
+/// With less memory of its own than this a card works in that of the computer.
+const OWN: u64 = 1 << 30;
 
-#[repr(C)]
-struct AdapterInfo {
-    h_adapter: u32,
-    adapter_luid: LUID,
-    num_of_sources: u32,
-    present_move_regions_preferred: BOOL,
-}
-#[repr(C)]
-struct EnumAdapters2 {
-    num_adapters: u32,
-    p_adapters: *mut AdapterInfo,
-}
-#[repr(C)]
-struct QueryAdapterInfo {
-    h_adapter: u32,
-    type_: u32,
-    private_driver_data: *mut u8,
-    private_driver_data_size: u32,
-}
-#[repr(C)]
-struct CloseAdapter {
-    h_adapter: u32,
-}
-
-#[link(name = "gdi32")]
-extern "system" {
-    fn D3DKMTEnumAdapters2(p: *mut EnumAdapters2) -> i32;
-    fn D3DKMTQueryAdapterInfo(p: *const QueryAdapterInfo) -> i32;
-    fn D3DKMTCloseAdapter(p: *const CloseAdapter) -> i32;
-}
-
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Gpu {
-    pdh: Option<(PDH_HQUERY, PDH_HCOUNTER)>,
-    has_baseline: bool,
-    last_temp: Option<f32>,
-    temp_at: Option<Instant>,
+    /// What Windows calls it until it starts again.
+    pub id: u64,
+    pub name: String,
+    /// 0–1.
+    pub load: f32,
+    pub used: u64,
+    pub total: u64,
+    /// Not every one tells it.
+    pub celsius: Option<f32>,
 }
 
-impl Default for Gpu {
-    fn default() -> Self {
-        Self::new()
-    }
+struct Card {
+    name: String,
+    dedicated: u64,
+    shared: u64,
 }
-
-impl Gpu {
-    pub fn new() -> Self {
-        let pdh = unsafe { open_pdh() };
-        Self { pdh, has_baseline: false, last_temp: None, temp_at: None }
-    }
-
-    /// Returns `(load 0..1, temp_c)`. The first call only establishes the PDH baseline.
-    pub fn read(&mut self) -> (Option<f32>, Option<f32>) {
-        let load = self.read_load();
-        let now = Instant::now();
-        if self.temp_at.is_none_or(|t| now.saturating_duration_since(t) >= TEMP_INTERVAL) {
-            self.last_temp = read_temperature();
-            self.temp_at = Some(now);
-        }
-        (load, self.last_temp)
-    }
-
-    fn read_load(&mut self) -> Option<f32> {
-        let (query, counter) = self.pdh?;
-        unsafe {
-            if PdhCollectQueryData(query) != 0 {
-                return None;
-            }
-            if !self.has_baseline {
-                self.has_baseline = true;
-                return None;
-            }
-            let mut bytes = 0u32;
-            let mut count = 0u32;
-            let status = PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut bytes, &mut count, None);
-            if status == 0 && count == 0 {
-                return Some(0.0);
-            }
-            if status != PDH_MORE_DATA || bytes == 0 {
-                return None;
-            }
-            let len = (bytes as usize).div_ceil(size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>());
-            let mut buf: Vec<PDH_FMT_COUNTERVALUE_ITEM_W> = vec![std::mem::zeroed(); len];
-            if PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut bytes, &mut count, Some(buf.as_mut_ptr())) != 0 {
-                return None;
-            }
-            let items = buf[..count as usize].iter().filter_map(|item| {
-                if (item.FmtValue.CStatus != 0 && item.FmtValue.CStatus != 1) || item.szName.is_null() {
-                    return None;
-                }
-                let name = item.szName.to_string().ok()?;
-                let val = item.FmtValue.Anonymous.doubleValue;
-                val.is_finite().then_some((name, val))
-            });
-            Some(max_engine_load(items))
-        }
-    }
+fn luid(id: u64) -> LUID {
+    LUID { HighPart: (id >> 32) as i32, LowPart: id as u32 }
 }
-
-impl Drop for Gpu {
-    fn drop(&mut self) {
-        if let Some((query, _)) = self.pdh.take() {
-            unsafe {
-                PdhCloseQuery(query);
-            }
-        }
-    }
-}
-
-unsafe fn open_pdh() -> Option<(PDH_HQUERY, PDH_HCOUNTER)> {
-    let mut query: PDH_HQUERY = std::mem::zeroed();
-    if PdhOpenQueryW(PCWSTR::null(), 0, &mut query) != 0 {
-        return None;
-    }
-    let mut counter: PDH_HCOUNTER = std::mem::zeroed();
-    if PdhAddEnglishCounterW(query, w!(r"\GPU Engine(*)\Utilization Percentage"), 0, &mut counter) != 0 {
-        PdhCloseQuery(query);
-        return None;
-    }
-    Some((query, counter))
-}
-
-/// Group instances by the text starting at `"luid_"`, sum within each group, and return the max in `0.0..=1.0`.
-fn max_engine_load(items: impl Iterator<Item = (String, f64)>) -> f32 {
-    let mut groups: HashMap<String, f64> = HashMap::new();
-    for (name, val) in items {
-        let key = match name.find("luid_") {
-            Some(i) => &name[i..],
-            None => name.as_str(),
-        };
-        *groups.entry(key.to_owned()).or_insert(0.0) += val;
-    }
-    let peak = groups.into_values().fold(0.0f64, f64::max);
-    (peak.clamp(0.0, 100.0) / 100.0) as f32
-}
-
-fn read_temperature() -> Option<f32> {
+/// The cards that draw for real, the one with the main screen first.
+fn cards() -> Vec<(u64, Card)> {
     unsafe {
-        let mut req = EnumAdapters2 { num_adapters: 0, p_adapters: std::ptr::null_mut() };
-        if D3DKMTEnumAdapters2(&mut req) != 0 || req.num_adapters == 0 {
-            return None;
-        }
-        let mut adapters: Vec<AdapterInfo> = (0..req.num_adapters).map(|_| std::mem::zeroed()).collect();
-        req.p_adapters = adapters.as_mut_ptr();
-        if D3DKMTEnumAdapters2(&mut req) != 0 {
-            return None;
-        }
-        let mut best: Option<f32> = None;
-        for a in &adapters[..req.num_adapters as usize] {
-            let mut buf = [0u8; 64];
-            let q = QueryAdapterInfo { h_adapter: a.h_adapter, type_: KMTQAITYPE_ADAPTERPERFDATA, private_driver_data: buf.as_mut_ptr(), private_driver_data_size: buf.len() as u32 };
-            if D3DKMTQueryAdapterInfo(&q) == 0 {
-                let raw = u32::from_le_bytes(buf[56..60].try_into().unwrap());
-                if let Some(c) = valid_temp(raw) {
-                    best = Some(best.map_or(c, |b| b.max(c)));
-                }
-            }
-            D3DKMTCloseAdapter(&CloseAdapter { h_adapter: a.h_adapter });
-        }
-        best
+        let Ok(f) = CreateDXGIFactory1::<IDXGIFactory1>() else { return vec![] };
+        let all = (0..).map_while(|n| f.EnumAdapters1(n).ok()).filter_map(|a| a.GetDesc1().ok());
+        all.filter(|d| d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0)
+            .map(|d| {
+                let id = (d.AdapterLuid.HighPart as u32 as u64) << 32 | d.AdapterLuid.LowPart as u64;
+                (
+                    id,
+                    Card {
+                        name: crate::util::text(&d.Description).replace("(R)", "").replace("(TM)", "").trim().into(),
+                        dedicated: d.DedicatedVideoMemory as u64,
+                        shared: d.SharedSystemMemory as u64,
+                    },
+                )
+            })
+            .collect()
+    }
+}
+fn celsius(id: u64) -> Option<f32> {
+    unsafe {
+        let mut card = D3DKMT_OPENADAPTERFROMLUID { AdapterLuid: luid(id), ..Default::default() };
+        D3DKMTOpenAdapterFromLuid(&mut card).ok().ok()?;
+        let mut p = D3DKMT_ADAPTER_PERFDATA::default();
+        let mut ask = D3DKMT_QUERYADAPTERINFO {
+            hAdapter: card.hAdapter,
+            Type: KMTQAITYPE_ADAPTERPERFDATA,
+            pPrivateDriverData: (&raw mut p).cast(),
+            PrivateDriverDataSize: size_of::<D3DKMT_ADAPTER_PERFDATA>() as u32,
+        };
+        let done = D3DKMTQueryAdapterInfo(&mut ask).is_ok();
+        let _ = D3DKMTCloseAdapter(&D3DKMT_CLOSEADAPTER { hAdapter: card.hAdapter });
+        // Tenths of a degree. A driver that does not know says 0.
+        (done && (1..1500).contains(&p.Temperature)).then_some(p.Temperature as f32 / 10.0)
     }
 }
 
-fn valid_temp(tenths_c: u32) -> Option<f32> {
-    let c = tenths_c as f32 / 10.0;
-    (1.0..=150.0).contains(&c).then_some(c)
+/// Holds the counters open until it may rest.
+#[derive(Default)]
+pub struct Cards {
+    open: Option<(Counters, Counters)>,
+    /// `None` for what has memory and engines, but draws nothing.
+    known: Vec<(u64, Option<Card>)>,
+    engines: Engines,
+    load: Load,
+    choice: Choice,
+    shown: Option<u64>,
+}
+impl Cards {
+    /// Let go of the counters. How long the engines ran so far stays: without that the next reading has nothing to compare
+    /// with, and says that every card does nothing.
+    pub fn rest(&mut self) {
+        self.open = None;
+    }
+    /// The card that stands for all comes first: the one of that name, or else the busiest.
+    pub fn sample(&mut self, celsius: bool, wanted: &str) -> Vec<Gpu> {
+        if self.open.is_none() {
+            self.open = Counters::open(ENGINES, "*").zip(Counters::open(MEMORY, "*"));
+        }
+        let Some((engines, memory)) = &mut self.open else { return vec![] };
+        let mut used: Vec<(u64, u64, u64)> = vec![];
+        memory.read([DEDICATED, SHARED], |name, [d, s]| used.extend(memory_of(name).map(|id| (id, d, s))));
+        if used.iter().any(|u| self.known.iter().all(|k| k.0 != u.0)) {
+            let mut all: Vec<_> = cards().into_iter().map(|(id, c)| (id, Some(c))).collect();
+            all.extend(used.iter().filter(|u| all.iter().all(|a| a.0 != u.0)).map(|u| (u.0, None)).collect::<Vec<_>>());
+            self.known = all;
+        }
+        let mut ran = vec![];
+        if let Some(at) = engines.read([RUNNING_TIME], |name, [t]| ran.extend(engine(name).map(|e| (e, t)))) {
+            self.load = self.engines.next(at, &ran);
+        }
+        // One that was taken out no longer has memory.
+        let here = |id: u64| used.iter().find(|u| u.0 == id);
+        let mut all: Vec<_> = self.known.iter().filter_map(|(id, c)| Some((*id, c.as_ref()?, here(*id)?, self.load.card(*id)))).collect();
+        let busiest = self.choice.next(&all.iter().map(|c| (c.0, c.3)).collect::<Vec<_>>());
+        let wanted = all.iter().find(|c| c.1.name == wanted).map(|c| c.0);
+        self.shown = wanted.or(busiest);
+        // Asking wakes a card up. The one with the main screen is awake anyway.
+        let first = all.first().map(|c| c.0);
+        let celsius = celsius && (wanted.is_none() || wanted == first || wanted.is_some_and(|id| !self.choice.sleeps(id)));
+        all.sort_by_key(|c| Some(c.0) != self.shown);
+        all.into_iter()
+            .map(|(id, c, (_, own, shared), load)| {
+                let (used, total) = if c.dedicated >= OWN { (*own, c.dedicated) } else { (own + shared, c.dedicated + c.shared) };
+                Gpu { id, name: c.name.clone(), load, used, total, celsius: (celsius && Some(id) == self.shown).then(|| self::celsius(id)).flatten() }
+            })
+            .collect()
+    }
+    /// How much of the card that is shown some processes use.
+    pub fn program(&self, pids: &[u32]) -> f32 {
+        self.shown.map_or(0.0, |c| self.load.program(c, pids))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
+    use std::time::{Duration, Instant};
     #[test]
-    fn groups_by_luid_and_clamps() {
-        let data = [
-            ("pid_100_luid_0x0_0x1_phys_0_eng_0_engtype_3D".to_owned(), 25.0),
-            ("pid_200_luid_0x0_0x1_phys_0_eng_0_engtype_3D".to_owned(), 30.0),
-            ("pid_100_luid_0x0_0x1_phys_0_eng_1_engtype_Copy".to_owned(), 10.0),
-            ("pid_300_luid_0x0_0x2_phys_0_eng_0_engtype_3D".to_owned(), 120.0),
-        ];
-        assert!((max_engine_load(data.into_iter()) - 1.0).abs() < 1e-6);
-
-        let normal = [
-            ("pid_100_luid_0x0_0x1_phys_0_eng_0_engtype_3D".to_owned(), 18.0),
-            ("pid_200_luid_0x0_0x1_phys_0_eng_0_engtype_3D".to_owned(), 24.0),
-            ("pid_100_luid_0x0_0x1_phys_0_eng_1_engtype_Copy".to_owned(), 15.0),
-        ];
-        assert!((max_engine_load(normal.into_iter()) - 0.42).abs() < 1e-6);
+    #[ignore = "measures this computer, which has to draw something meanwhile"]
+    fn the_first_reading_after_a_pause_says_something() {
+        let mut c = Cards::default();
+        c.sample(false, "");
+        for _ in 0..3 {
+            c.rest();
+            std::thread::sleep(Duration::from_secs(1));
+            let v = c.sample(false, "");
+            println!("{v:?}");
+            assert!(v.iter().any(|g| g.load > 0.0));
+        }
     }
-
     #[test]
-    fn temperature_range_is_1_to_150_c() {
-        assert_eq!(valid_temp(0), None);
-        assert_eq!(valid_temp(9), None);
-        assert_eq!(valid_temp(10), Some(1.0));
-        assert_eq!(valid_temp(520), Some(52.0));
-        assert_eq!(valid_temp(1500), Some(150.0));
-        assert_eq!(valid_temp(1501), None);
+    #[ignore = "measures this computer"]
+    fn what_a_reading_costs() {
+        let mut c = Cards::default();
+        for _ in 0..6 {
+            let t = Instant::now();
+            let v = c.sample(false, "");
+            let plain = t.elapsed();
+            let t = Instant::now();
+            let id = c.shown.and_then(celsius);
+            println!("{plain:?}, temperature {:?} {id:?}: {v:?}", t.elapsed());
+            std::thread::sleep(Duration::from_millis(700));
+        }
     }
 }
